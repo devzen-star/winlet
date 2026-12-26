@@ -47,6 +47,7 @@ import type {
   PhoneReceivedEvent,
   PhoneStatusPayload,
   PhoneTransferItem,
+  UsbDevice,
   PillIndicatorsPayload,
   PillWidgetsConfig,
   QrResultEvent,
@@ -136,6 +137,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     show_pill_lyrics: true,
     show_currency: false,
     currency_pair: 'USD/RUB',
+    lyrics_offset_ms: 0,
+    lyrics_display_mode: 'original',
   },
   shortcuts: [],
   weather: {
@@ -310,6 +313,11 @@ export async function mediaSeek(positionMs: number): Promise<void> {
   await invoke('media_seek', { positionMs: Math.max(0, Math.round(positionMs)) });
 }
 
+export async function mediaResync(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke('media_resync');
+}
+
 // --- Громкость (Core Audio) ---
 
 export async function getVolume(): Promise<VolumePayload> {
@@ -344,6 +352,7 @@ export async function fetchLyrics(
   artist: string,
   album: string,
   durationMs: number,
+  forceRefresh = false,
 ): Promise<LyricsPayload | null> {
   if (!isTauriEnv()) return null;
   try {
@@ -353,9 +362,46 @@ export async function fetchLyrics(
       artist,
       album,
       durationMs,
+      forceRefresh,
     });
   } catch {
     return null;
+  }
+}
+
+export async function getLyricsOffsets(): Promise<Record<string, number>> {
+  if (!isTauriEnv()) return {};
+  try {
+    return await invoke<Record<string, number>>('get_lyrics_offsets');
+  } catch {
+    return {};
+  }
+}
+
+export async function setLyricsOffset(
+  trackKey: string,
+  offsetMs: number,
+): Promise<Record<string, number>> {
+  if (!isTauriEnv()) return {};
+  try {
+    return await invoke<Record<string, number>>('set_lyrics_offset', {
+      trackKey,
+      offsetMs: Math.round(offsetMs),
+    });
+  } catch {
+    return {};
+  }
+}
+
+export async function romanizeLyrics(
+  trackKey: string,
+  lines: string[],
+): Promise<string[]> {
+  if (!isTauriEnv() || lines.length === 0) return lines;
+  try {
+    return await invoke<string[]>('romanize_lyrics', { trackKey, lines });
+  } catch {
+    return lines;
   }
 }
 
@@ -369,6 +415,14 @@ export async function getShortcuts(): Promise<AppShortcut[]> {
 export async function pickAndAddShortcut(): Promise<AppShortcut | null> {
   if (!isTauriEnv()) return null;
   return invoke<AppShortcut | null>('pick_and_add_shortcut');
+}
+
+export async function addShortcutDirect(
+  name: string,
+  path: string,
+): Promise<AppShortcut | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<AppShortcut | null>('add_shortcut_direct', { name, path });
 }
 
 export async function removeShortcut(id: string): Promise<AppShortcut[]> {
@@ -1210,6 +1264,21 @@ export async function phoneCopyText(text: string): Promise<void> {
 export async function phoneOpenReceiveDir(): Promise<void> {
   if (!isTauriEnv()) return;
   await invoke('phone_open_receive_dir');
+}
+
+export async function phoneUsbDevices(): Promise<UsbDevice[]> {
+  if (!isTauriEnv()) return [];
+  return invoke<UsbDevice[]>('phone_usb_devices');
+}
+
+export async function phoneUsbWake(serial?: string): Promise<string> {
+  if (!isTauriEnv()) return 'Unavailable';
+  return invoke<string>('phone_usb_wake', { serial: serial || null });
+}
+
+export async function phoneUsbMirror(serial?: string): Promise<string> {
+  if (!isTauriEnv()) return 'Unavailable';
+  return invoke<string>('phone_usb_mirror', { serial: serial || null });
 }
 
 export async function listenPhoneUpdated(

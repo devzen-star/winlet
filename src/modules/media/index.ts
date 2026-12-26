@@ -30,6 +30,62 @@ export function computeCurrentPositionMs(media: MediaStatePayload): number {
   return pos;
 }
 
+// Состояние пользовательского сдвига и режима отображения текста песен (Asli / Latin / Dual)
+export type LyricsDisplayMode = 'original' | 'latin' | 'dual';
+
+export interface LyricsViewState {
+  offsetMs: number;
+  mode: LyricsDisplayMode;
+  latinTrackKey: string;
+  latinLines: string[];
+}
+
+const activeLyricsView: LyricsViewState = {
+  offsetMs: 0,
+  mode: 'original',
+  latinTrackKey: '',
+  latinLines: [],
+};
+
+export function setActiveLyricsView(next: Partial<LyricsViewState>): void {
+  if (typeof next.offsetMs === 'number') {
+    activeLyricsView.offsetMs = Math.max(-5000, Math.min(5000, Math.round(next.offsetMs)));
+  }
+  if (next.mode === 'original' || next.mode === 'latin' || next.mode === 'dual') {
+    activeLyricsView.mode = next.mode;
+  }
+  if (typeof next.latinTrackKey === 'string') {
+    activeLyricsView.latinTrackKey = next.latinTrackKey;
+  }
+  if (Array.isArray(next.latinLines)) {
+    activeLyricsView.latinLines = next.latinLines;
+  }
+}
+
+export function getActiveLyricsView(): LyricsViewState {
+  return activeLyricsView;
+}
+
+export function computeEffectiveLyricPosMs(media: MediaStatePayload, offsetMs?: number): number {
+  const off = typeof offsetMs === 'number' ? offsetMs : activeLyricsView.offsetMs;
+  return Math.max(0, computeCurrentPositionMs(media) + off);
+}
+
+export function formatOffsetLabel(offsetMs: number): string {
+  const sec = offsetMs / 1000;
+  const sign = sec > 0 ? '+' : '';
+  return `${sign}${sec.toFixed(1)}s`;
+}
+
+export function getDisplayLyricText(trackKey: string, idx: number, originalText: string): string {
+  if (activeLyricsView.mode === 'original') return originalText;
+  if (activeLyricsView.latinTrackKey === trackKey && activeLyricsView.latinLines[idx]) {
+    const latin = activeLyricsView.latinLines[idx].trim();
+    if (latin) return latin;
+  }
+  return originalText;
+}
+
 // Форматирует миллисекунды в "m:ss"
 export function formatDuration(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -216,19 +272,60 @@ export function renderHomePlayer(
 }
 
 function renderLyricsBox(lyrics: LyricsPayload, posMs: number): string {
+  const effectivePos = Math.max(0, posMs + activeLyricsView.offsetMs);
+  const mode = activeLyricsView.mode;
+  const modeLabel = mode === 'latin' ? 'Latin' : mode === 'dual' ? 'Dual' : tr('Ориг.', 'Orig');
+  const offsetText = formatOffsetLabel(activeLyricsView.offsetMs);
+
+  const toolbarHtml = `
+    <div class="lyrics-toolbar">
+      <div class="lyrics-toolbar-group">
+        <button type="button" class="lyrics-tool-btn" id="btn-lyric-off-minus" title="${tr('Сдвинуть текст раньше (-0.5с)', 'Shift lyrics earlier (-0.5s)')}">-0.5s</button>
+        <button type="button" class="lyrics-tool-btn lyrics-offset-readout" id="btn-lyric-off-reset" title="${tr('Сбросить сдвиг (0.0с)', 'Reset offset (0.0s)')}">${offsetText}</button>
+        <button type="button" class="lyrics-tool-btn" id="btn-lyric-off-plus" title="${tr('Сдвинуть текст позже (+0.5с)', 'Shift lyrics later (+0.5s)')}">+0.5s</button>
+      </div>
+      <div class="lyrics-toolbar-group">
+        <button type="button" class="lyrics-tool-btn ${mode !== 'original' ? 'is-active' : ''}" id="btn-lyric-mode" title="${tr('Переключить: Оригинал / Latin / Dual', 'Toggle: Original / Latin / Dual')}">${modeLabel}</button>
+        <button type="button" class="lyrics-tool-btn" id="btn-lyric-resync" title="${tr('Синхронизировать с YouTube Music / GSMTC', 'Resync timeline & reload lyrics')}">Resync</button>
+      </div>
+    </div>
+  `;
+
   if (lyrics.synced && lyrics.lines.length > 0) {
-    const activeIdx = findActiveLyricIndex(lyrics.lines, posMs);
+    const activeIdx = findActiveLyricIndex(lyrics.lines, effectivePos);
+    const hasLatin =
+      activeLyricsView.latinTrackKey === lyrics.track_key &&
+      activeLyricsView.latinLines.length === lyrics.lines.length;
+
     const linesHtml = lyrics.lines
-      .map(
-        (line, i) => `
+      .map((line, i) => {
+        const latinLine = hasLatin ? (activeLyricsView.latinLines[i] || '').trim() : '';
+        if (mode === 'latin') {
+          const shown = latinLine || line.text;
+          return `
+            <div class="lyric-line ${i === activeIdx ? 'is-active' : ''}" data-lyric-idx="${i}">
+              ${escapeHtml(shown)}
+            </div>
+          `;
+        }
+        if (mode === 'dual' && latinLine && latinLine.toLowerCase() !== line.text.trim().toLowerCase()) {
+          return `
+            <div class="lyric-line ${i === activeIdx ? 'is-active' : ''}" data-lyric-idx="${i}">
+              <div>${escapeHtml(line.text)}</div>
+              <div class="lyric-latin-sub">${escapeHtml(latinLine)}</div>
+            </div>
+          `;
+        }
+        return `
           <div class="lyric-line ${i === activeIdx ? 'is-active' : ''}" data-lyric-idx="${i}">
             ${escapeHtml(line.text)}
           </div>
-        `,
-      )
+        `;
+      })
       .join('');
     return `
       <div class="player-lyrics-box" id="player-lyrics-box" data-synced="1">
+        ${toolbarHtml}
         <div class="player-lyrics-scroll" id="player-lyrics-scroll">${linesHtml}</div>
       </div>
     `;
@@ -236,6 +333,7 @@ function renderLyricsBox(lyrics: LyricsPayload, posMs: number): string {
 
   return `
     <div class="player-lyrics-box" id="player-lyrics-box" data-synced="0">
+      ${toolbarHtml}
       <div class="player-lyrics-scroll player-lyrics-plain">${escapeHtml(lyrics.plain ?? '')}</div>
     </div>
   `;
@@ -264,7 +362,8 @@ export function updatePlayerTimelineDom(
     const scrollEl = document.getElementById('player-lyrics-scroll');
     if (!scrollEl) return;
 
-    const activeIdx = findActiveLyricIndex(lyrics.lines, posMs);
+    const effectivePos = Math.max(0, posMs + activeLyricsView.offsetMs);
+    const activeIdx = findActiveLyricIndex(lyrics.lines, effectivePos);
     const prevActive = scrollEl.querySelector<HTMLElement>('.lyric-line.is-active');
     const nextActive =
       activeIdx >= 0

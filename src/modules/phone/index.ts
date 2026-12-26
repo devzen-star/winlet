@@ -1,11 +1,14 @@
 import { tr } from '../../core/i18n';
-import type { PhoneStatusPayload, PhoneTransferItem } from '../../core/types';
+import type { PhoneStatusPayload, PhoneTransferItem, UsbDevice } from '../../core/types';
 import { icons } from '../../ui/icons';
 
 export interface PhoneUiState {
   status: PhoneStatusPayload;
   busy: boolean;
   draftText: string;
+  usbDevices?: UsbDevice[];
+  usbBusy?: boolean;
+  usbMessage?: string | null;
 }
 
 function escapeHtml(value: string): string {
@@ -153,6 +156,38 @@ export function renderPhoneTab(ui: PhoneUiState): string {
             </button>
           </div>
           <div class="phone-lan-note">${tr('ПК и телефон в одной Wi-Fi сети', 'PC and phone on the same Wi-Fi network')}</div>
+        </div>
+
+        <div class="phone-usb-card">
+          <div class="phone-panel-head">
+            <span class="phone-panel-title">
+              ${icons.smartphone(12)}
+              <span>USB (ADB)</span>
+            </span>
+            <button type="button" class="phone-mini-btn" id="btn-phone-usb-refresh" title="${tr('Обновить USB-устройства', 'Refresh USB devices')}" ${ui.usbBusy ? 'disabled' : ''}>
+              ${ui.usbBusy ? icons.loader(11) : icons.refresh(11)}
+            </button>
+          </div>
+          <div class="phone-usb-devices">
+            ${
+              !ui.usbDevices || ui.usbDevices.length === 0
+                ? `<div class="phone-lan-note">${escapeHtml(ui.usbMessage || tr('Нажмите обновить для поиска по USB', 'Tap refresh to detect USB device'))}</div>`
+                : ui.usbDevices
+                    .map(
+                      (dev) => `
+                        <div class="phone-usb-row">
+                          <span title="${escapeHtml(dev.serial)}">${escapeHtml(dev.model)}</span>
+                          <span class="phone-srv-badge ${dev.status === 'device' ? 'is-online' : ''}">${escapeHtml(dev.status)}</span>
+                        </div>
+                      `,
+                    )
+                    .join('')
+            }
+          </div>
+          <div class="phone-usb-actions">
+            <button type="button" class="phone-chip-btn" id="btn-phone-usb-wake" ${ui.usbBusy ? 'disabled' : ''}>${tr('Разбудить', 'Wake')}</button>
+            <button type="button" class="phone-chip-btn is-primary" id="btn-phone-usb-mirror" ${ui.usbBusy ? 'disabled' : ''}>${tr('Экран (scrcpy)', 'Mirror (scrcpy)')}</button>
+          </div>
         </div>
       </div>
 

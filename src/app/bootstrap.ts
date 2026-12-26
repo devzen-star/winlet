@@ -18,6 +18,7 @@ import {
   getControlSnapshot,
   getCurrencyRates,
   getDisksInfo,
+  getLyricsOffsets,
   getMediaState,
   getNotesData,
   getPhoneStatus,
@@ -29,12 +30,18 @@ import {
   getWeather,
   hideChatWebviews,
   launchShortcut,
+  mediaResync,
   openExternalTarget,
   openSettingsWindow,
+  phoneUsbDevices,
+  phoneUsbMirror,
+  phoneUsbWake,
   removeShortcut,
   reorderShortcuts,
   resolveAgentDecision,
+  romanizeLyrics,
   saveNotesData,
+  setLyricsOffset,
   setShelfTabActive,
   setWindowFocusable,
   showChatWebview,
@@ -140,9 +147,13 @@ import {
 } from '../modules/widgets';
 import {
   computeCurrentPositionMs,
+  computeEffectiveLyricPosMs,
   findActiveLyricIndex,
+  getActiveLyricsView,
+  getDisplayLyricText,
   renderCompactPlayer,
   renderHomePlayer,
+  setActiveLyricsView,
   updatePlayerTimelineDom,
   updateVolumeDom,
 } from '../modules/media';
@@ -235,6 +246,14 @@ export async function bootstrapIsland(): Promise<void> {
   }
 
   let latestLyrics: LyricsPayload | null = null;
+  let trackLyricsOffsets: Record<string, number> = await getLyricsOffsets();
+  setActiveLyricsView({
+    offsetMs: config.pill.lyrics_offset_ms ?? 0,
+    mode:
+      config.pill.lyrics_display_mode === 'latin' || config.pill.lyrics_display_mode === 'dual'
+        ? config.pill.lyrics_display_mode
+        : 'original',
+  });
   let currentPalette: CoverPalette = await extractCoverPalette(
     latestMedia.track_key,
     latestMedia.thumbnail,
@@ -385,6 +404,20 @@ export async function bootstrapIsland(): Promise<void> {
 
   let currentTimeStr = formatTime();
 
+  const updateTabsScrollArrows = (): void => {
+    const leftBtn = document.getElementById('btn-tabs-scroll-left');
+    const rightBtn = document.getElementById('btn-tabs-scroll-right');
+    if (!leftBtn || !rightBtn) return;
+    const maxScroll = tabsList.scrollWidth - tabsList.clientWidth;
+    if (maxScroll <= 2) {
+      leftBtn.hidden = true;
+      rightBtn.hidden = true;
+      return;
+    }
+    leftBtn.hidden = tabsList.scrollLeft <= 2;
+    rightBtn.hidden = tabsList.scrollLeft >= maxScroll - 2;
+  };
+
   const renderTabsHeader = (activeTab: TabId): void => {
     const visibleTabs = getVisibleTabs(config.tabs);
     tabsList.innerHTML = visibleTabs
@@ -403,6 +436,11 @@ export async function bootstrapIsland(): Promise<void> {
       `,
       )
       .join('');
+    requestAnimationFrame(() => {
+      const activeBtn = tabsList.querySelector<HTMLElement>('.tab-btn.is-active');
+      activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+      updateTabsScrollArrows();
+    });
   };
 
   let controller: IslandController;
@@ -1155,9 +1193,12 @@ export async function bootstrapIsland(): Promise<void> {
         }
         return;
       }
-      const posMs = computeCurrentPositionMs(latestMedia);
+      const posMs = computeEffectiveLyricPosMs(latestMedia);
       const idx = findActiveLyricIndex(latestLyrics.lines, posMs);
-      const nextText = idx >= 0 ? latestLyrics.lines[idx].text.trim() : null;
+      const nextText =
+        idx >= 0
+          ? getDisplayLyricText(latestLyrics.track_key, idx, latestLyrics.lines[idx].text).trim()
+          : null;
       const normalized = nextText && nextText.length > 0 ? nextText : null;
       if (normalized !== pillLyricLine) {
         pillLyricLine = normalized;
@@ -1680,23 +1721,58 @@ export async function bootstrapIsland(): Promise<void> {
     );
   };
 
-  const loadLyricsForCurrentTrack = async (media: MediaStatePayload): Promise<void> => {
+  const syncTrackLyricsOffset = (trackKey: string): void => {
+    const perTrack = trackLyricsOffsets[trackKey];
+    const effective =
+      typeof perTrack === 'number' ? perTrack : config.pill.lyrics_offset_ms ?? 0;
+    setActiveLyricsView({ offsetMs: effective });
+  };
+
+  const ensureRomanizedLyrics = async (payload: LyricsPayload | null): Promise<void> => {
+    if (!payload || !payload.synced || payload.lines.length === 0) return;
+    const view = getActiveLyricsView();
+    if (view.mode === 'original') return;
+    if (view.latinTrackKey === payload.track_key && view.latinLines.length === payload.lines.length) {
+      return;
+    }
+    const targetKey = payload.track_key;
+    const latin = await romanizeLyrics(
+      targetKey,
+      payload.lines.map((l) => l.text),
+    );
+    if (latestMedia.track_key !== targetKey) return;
+    setActiveLyricsView({ latinTrackKey: targetKey, latinLines: latin });
+    if (controller.getState() === 'expanded' && document.getElementById('home-player-slot')) {
+      refreshHomePlayerSlot();
+    }
+    syncPillLyricsTicker();
+  };
+
+  const loadLyricsForCurrentTrack = async (
+    media: MediaStatePayload,
+    forceRefresh = false,
+  ): Promise<void> => {
     if (!media.active || !media.title) {
       latestLyrics = null;
       return;
     }
     const targetKey = media.track_key;
+    syncTrackLyricsOffset(targetKey);
     const fetched = await fetchLyrics(
       media.track_key,
       media.title,
       media.artist,
       media.album,
       media.duration_ms,
+      forceRefresh,
     );
     if (latestMedia.track_key !== targetKey) {
       return;
     }
     latestLyrics = fetched;
+    if (getActiveLyricsView().mode !== 'original') {
+      void ensureRomanizedLyrics(fetched);
+    }
     if (controller.getState() === 'expanded' && document.getElementById('home-player-slot')) {
       refreshHomePlayerSlot();
     }
@@ -1925,7 +2001,66 @@ export async function bootstrapIsland(): Promise<void> {
     updateSkinTopForFrame(g.x, g.y, g.width, g.radius);
   }
 
+  // Slideable tab bar: mouse wheel + click-and-drag + left/right scroll buttons
+  let tabDragged = false;
+  let tabPointerDown = false;
+  let tabStartX = 0;
+  let tabStartScroll = 0;
+
+  tabsList.addEventListener(
+    'wheel',
+    (event) => {
+      if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+        event.preventDefault();
+        tabsList.scrollLeft += event.deltaY;
+        updateTabsScrollArrows();
+      }
+    },
+    { passive: false },
+  );
+
+  tabsList.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    tabPointerDown = true;
+    tabDragged = false;
+    tabStartX = event.clientX;
+    tabStartScroll = tabsList.scrollLeft;
+    tabsList.classList.add('is-dragging');
+  });
+
+  window.addEventListener('pointermove', (event) => {
+    if (!tabPointerDown) return;
+    const dx = event.clientX - tabStartX;
+    if (Math.abs(dx) > 5) {
+      tabDragged = true;
+    }
+    if (tabDragged) {
+      tabsList.scrollLeft = tabStartScroll - dx;
+      updateTabsScrollArrows();
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (!tabPointerDown) return;
+    tabPointerDown = false;
+    tabsList.classList.remove('is-dragging');
+  });
+
+  tabsList.addEventListener('scroll', updateTabsScrollArrows);
+  document.getElementById('btn-tabs-scroll-left')?.addEventListener('click', () => {
+    tabsList.scrollBy({ left: -120, behavior: 'smooth' });
+  });
+  document.getElementById('btn-tabs-scroll-right')?.addEventListener('click', () => {
+    tabsList.scrollBy({ left: 120, behavior: 'smooth' });
+  });
+
   tabsList.addEventListener('click', (event) => {
+    if (tabDragged) {
+      tabDragged = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const target = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-tab-id]');
     if (!target) return;
     const tabId = target.dataset.tabId as TabId | undefined;
@@ -2034,6 +2169,17 @@ export async function bootstrapIsland(): Promise<void> {
           config = updated;
           syncInteractionDataset(updated);
           controller.updateConfig(updated);
+          setActiveLyricsView({
+            mode:
+              updated.pill.lyrics_display_mode === 'latin' ||
+              updated.pill.lyrics_display_mode === 'dual'
+                ? updated.pill.lyrics_display_mode
+                : 'original',
+          });
+          syncTrackLyricsOffset(latestMedia.track_key);
+          if (getActiveLyricsView().mode !== 'original') {
+            void ensureRomanizedLyrics(latestLyrics);
+          }
           if (controller.getState() === 'expanded') {
             if (controller.getActiveTab() === 'chat') void syncActiveChatWebview();
             else if (controller.getActiveTab() === 'calendar') void syncActiveCalendarWebview();
@@ -2688,6 +2834,104 @@ export async function bootstrapIsland(): Promise<void> {
 
   tabContent.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
+
+    // Lyrics toolbar: offset -0.5s / reset / +0.5s, Original/Latin/Dual toggle, Resync
+    if (target.closest('#btn-lyric-off-minus') || target.closest('#btn-lyric-off-plus') || target.closest('#btn-lyric-off-reset')) {
+      const cur = getActiveLyricsView().offsetMs;
+      const nextOffset = target.closest('#btn-lyric-off-reset')
+        ? 0
+        : target.closest('#btn-lyric-off-minus')
+          ? cur - 500
+          : cur + 500;
+      const clamped = Math.max(-5000, Math.min(5000, nextOffset));
+      setActiveLyricsView({ offsetMs: clamped });
+      if (latestMedia.track_key) {
+        if (clamped === 0) delete trackLyricsOffsets[latestMedia.track_key];
+        else trackLyricsOffsets[latestMedia.track_key] = clamped;
+        void setLyricsOffset(latestMedia.track_key, clamped).then((map) => {
+          trackLyricsOffsets = map;
+        });
+      }
+      refreshHomePlayerSlot();
+      syncPillLyricsTicker();
+      return;
+    }
+
+    if (target.closest('#btn-lyric-mode')) {
+      const cur = getActiveLyricsView().mode;
+      const next = cur === 'original' ? 'latin' : cur === 'latin' ? 'dual' : 'original';
+      setActiveLyricsView({ mode: next });
+      if (next !== 'original') {
+        void ensureRomanizedLyrics(latestLyrics);
+      }
+      refreshHomePlayerSlot();
+      syncPillLyricsTicker();
+      return;
+    }
+
+    if (target.closest('#btn-lyric-resync')) {
+      void mediaResync();
+      void loadLyricsForCurrentTrack(latestMedia, true);
+      return;
+    }
+
+    // Phone USB (ADB + scrcpy) actions
+    if (target.closest('#btn-phone-usb-refresh')) {
+      phoneUi.usbBusy = true;
+      phoneUi.usbMessage = tr('Поиск USB...', 'Scanning USB...');
+      refreshPhoneTabSlot();
+      void phoneUsbDevices()
+        .then((devices) => {
+          phoneUi.usbDevices = devices;
+          phoneUi.usbMessage = devices.length === 0 ? tr('USB-устройства не найдены', 'No USB devices detected') : null;
+        })
+        .catch((err) => {
+          phoneUi.usbDevices = [];
+          phoneUi.usbMessage = String(err);
+        })
+        .finally(() => {
+          phoneUi.usbBusy = false;
+          refreshPhoneTabSlot();
+        });
+      return;
+    }
+
+    if (target.closest('#btn-phone-usb-wake')) {
+      const serial = phoneUi.usbDevices?.find((d) => d.status === 'device')?.serial;
+      phoneUi.usbBusy = true;
+      refreshPhoneTabSlot();
+      void phoneUsbWake(serial)
+        .then((msg) => {
+          phoneUi.usbMessage = msg;
+        })
+        .catch((err) => {
+          phoneUi.usbMessage = String(err);
+        })
+        .finally(() => {
+          phoneUi.usbBusy = false;
+          refreshPhoneTabSlot();
+        });
+      return;
+    }
+
+    if (target.closest('#btn-phone-usb-mirror')) {
+      const serial = phoneUi.usbDevices?.find((d) => d.status === 'device')?.serial;
+      phoneUi.usbBusy = true;
+      refreshPhoneTabSlot();
+      void phoneUsbMirror(serial)
+        .then((msg) => {
+          phoneUi.usbMessage = msg;
+        })
+        .catch((err) => {
+          phoneUi.usbMessage = String(err);
+        })
+        .finally(() => {
+          phoneUi.usbBusy = false;
+          refreshPhoneTabSlot();
+        });
+      return;
+    }
+
     if (handleCoreTabClick(ctx, target, event)) return;
     if (handleWidgetTabClick(ctx, target)) return;
     handleMediaTabClick(target, event);

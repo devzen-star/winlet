@@ -60,6 +60,8 @@ export interface PillWidgetsConfig {
   show_pill_lyrics: boolean;
   show_currency?: boolean;
   currency_pair?: string;
+  lyrics_offset_ms?: number;
+  lyrics_display_mode?: 'original' | 'latin' | 'dual' | string;
 }
 
 // Закреплённый ярлык приложения в нижнем доке «Главной»
@@ -628,6 +630,12 @@ export interface PhoneStatusPayload {
   port: number;
   receive_dir: string;
   items: PhoneTransferItem[];
+}
+
+export interface UsbDevice {
+  serial: string;
+  status: string;
+  model: string;
 }
 
 // ИИ-агенты Antigravity и OpenCode (Этап 18)

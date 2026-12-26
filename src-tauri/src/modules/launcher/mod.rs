@@ -139,6 +139,60 @@ pub async fn pick_and_add_shortcut(app: AppHandle) -> Result<Option<AppShortcut>
     Ok(added.into_iter().next())
 }
 
+/// Добавляет ярлык напрямую из поиска приложений Windows (поддерживает .lnk, .exe, .url и команды вида ms-settings:)
+#[tauri::command]
+pub fn add_shortcut_direct(
+    app: AppHandle,
+    state: State<'_, Mutex<AppConfig>>,
+    name: String,
+    path: String,
+) -> Result<Option<AppShortcut>, String> {
+    let trimmed_path = path.trim().trim_matches('"').to_string();
+    if trimmed_path.is_empty() {
+        return Ok(None);
+    }
+
+    let trimmed_name = name.trim().to_string();
+    let icon = if Path::new(&trimmed_path).exists() {
+        extract_file_icon_data_url(&trimmed_path)
+    } else {
+        None
+    };
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+
+    let mut shortcut = build_shortcut(&trimmed_path);
+    shortcut.id = format!("sc-{stamp}");
+    if !trimmed_name.is_empty() {
+        shortcut.name = trimmed_name;
+    }
+    if icon.is_some() {
+        shortcut.icon = icon;
+    }
+
+    let updated = {
+        let mut guard = state
+            .lock()
+            .map_err(|_| "Failed to lock config state".to_string())?;
+        if guard
+            .shortcuts
+            .iter()
+            .any(|s| s.path.eq_ignore_ascii_case(&trimmed_path))
+        {
+            return Ok(None);
+        }
+        guard.shortcuts.push(shortcut.clone());
+        save_config(&guard)?;
+        guard.shortcuts.clone()
+    };
+
+    let _ = app.emit("island:shortcuts-updated", &updated);
+    Ok(Some(shortcut))
+}
+
 /// Выбирает ярлык (.exe/.lnk) с извлечением иконки для тематической полки виджета (без записи в общий док)
 #[tauri::command]
 pub async fn pick_custom_shortcut_entry(app: AppHandle) -> Result<Option<AppShortcut>, String> {

@@ -517,3 +517,164 @@ pub async fn phone_open_receive_dir(app: AppHandle) -> Result<(), String> {
             }
         })?
 }
+
+// ── USB (ADB + scrcpy) режим во вкладке «Телефон» ──
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UsbDevice {
+    pub serial: String,
+    pub status: String,
+    pub model: String,
+}
+
+fn find_usb_tool(exe_name: &str) -> Option<PathBuf> {
+    // 1. Поиск в PATH
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 2. WinGet packages (Genymobile.scrcpy*)
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let pkgs_dir = PathBuf::from(local_app).join("Microsoft").join("WinGet").join("Packages");
+        if let Ok(entries) = fs::read_dir(&pkgs_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.contains("scrcpy") {
+                    let sub_dir = entry.path();
+                    if let Ok(sub_entries) = fs::read_dir(&sub_dir) {
+                        for se in sub_entries.flatten() {
+                            let c1 = se.path().join(exe_name);
+                            if c1.is_file() {
+                                return Some(c1);
+                            }
+                        }
+                    }
+                    let c0 = sub_dir.join(exe_name);
+                    if c0.is_file() {
+                        return Some(c0);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Папки Documents\PhoneControl и Documents\scrcpy*
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let docs = PathBuf::from(profile).join("Documents");
+        for folder in ["PhoneControl", "scrcpy", "Scrcpy", "QtScrcpy"] {
+            let base = docs.join(folder);
+            let direct = base.join(exe_name);
+            if direct.is_file() {
+                return Some(direct);
+            }
+            if let Ok(entries) = fs::read_dir(&base) {
+                for entry in entries.flatten() {
+                    let nested = entry.path().join(exe_name);
+                    if nested.is_file() {
+                        return Some(nested);
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn hidden_cmd(program: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+#[tauri::command]
+pub async fn phone_usb_devices() -> Result<Vec<UsbDevice>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let adb = find_usb_tool("adb.exe")
+            .ok_or_else(|| "adb.exe not found (install scrcpy or add adb to PATH)".to_string())?;
+        let output = hidden_cmd(&adb)
+            .args(["devices", "-l"])
+            .output()
+            .map_err(|e| format!("Failed to run adb: {e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut devices = Vec::new();
+        for line in stdout.lines().skip(1) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let serial = parts[0].to_string();
+            let status = parts[1].to_string();
+            let model = parts
+                .iter()
+                .find_map(|p| p.strip_prefix("model:"))
+                .map(|m| m.replace('_', " "))
+                .unwrap_or_else(|| serial.clone());
+            devices.push(UsbDevice {
+                serial,
+                status,
+                model,
+            });
+        }
+        Ok(devices)
+    })
+    .await
+    .map_err(|e| format!("USB check task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn phone_usb_wake(serial: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let adb = find_usb_tool("adb.exe")
+            .ok_or_else(|| "adb.exe not found".to_string())?;
+        let mut cmd = hidden_cmd(&adb);
+        if let Some(s) = serial.filter(|v| !v.trim().is_empty()) {
+            cmd.args(["-s", s.trim()]);
+        }
+        cmd.args(["shell", "input", "keyevent", "224"]);
+        let out = cmd.output().map_err(|e| format!("adb wake failed: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                "Failed to wake phone screen".to_string()
+            } else {
+                err
+            });
+        }
+        Ok("Phone screen wake signal sent".to_string())
+    })
+    .await
+    .map_err(|e| format!("USB wake task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn phone_usb_mirror(serial: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let scrcpy = find_usb_tool("scrcpy.exe")
+            .ok_or_else(|| "scrcpy.exe not found (install via WinGet or place in Documents\\PhoneControl)".to_string())?;
+        let mut cmd = hidden_cmd(&scrcpy);
+        if let Some(s) = serial.filter(|v| !v.trim().is_empty()) {
+            cmd.args(["-s", s.trim()]);
+        }
+        cmd.arg("--stay-awake");
+        cmd.spawn()
+            .map_err(|e| format!("Failed to start scrcpy: {e}"))?;
+        Ok("scrcpy launched".to_string())
+    })
+    .await
+    .map_err(|e| format!("USB mirror task failed: {e}"))?
+}

@@ -52,7 +52,11 @@ export function mountIslandShell(app: HTMLElement, config: AppConfig): IslandDom
 
         <div class="expanded-view" id="expanded-view">
           <header class="tabs-bar">
-            <nav class="tabs-list" id="tabs-list" role="tablist"></nav>
+            <div class="tabs-list-wrap">
+              <button type="button" class="tabs-scroll-btn" id="btn-tabs-scroll-left" title="Scroll left" hidden>&lsaquo;</button>
+              <nav class="tabs-list" id="tabs-list" role="tablist"></nav>
+              <button type="button" class="tabs-scroll-btn" id="btn-tabs-scroll-right" title="Scroll right" hidden>&rsaquo;</button>
+            </div>
             <div class="tabs-bar-right">
               <div class="tabs-rec-group" id="tabs-rec-group" hidden>
                 <button type="button" class="tabs-rec-stop-btn" id="btn-rec-stop-header" title="${tr('Остановить запись экрана и сохранить MP4', 'Stop screen recording and save MP4')}">

@@ -64,10 +64,20 @@ pub struct PillWidgetsConfig {
     /// Выбранная пара для пилюли (`USD/RUB`, `EUR/RUB`, `BTC/USD`, `ETH/USD`, `TON/USD`)
     #[serde(default = "default_currency_pair")]
     pub currency_pair: String,
+    /// Глобальный сдвиг тайминга текста песен (мс, от -5000 до +5000)
+    #[serde(default)]
+    pub lyrics_offset_ms: i32,
+    /// Режим отображения текста песен: "original" | "latin" | "dual"
+    #[serde(default = "default_lyrics_display_mode")]
+    pub lyrics_display_mode: String,
 }
 
 fn default_currency_pair() -> String {
     "USD/RUB".to_string()
+}
+
+fn default_lyrics_display_mode() -> String {
+    "original".to_string()
 }
 
 impl Default for PillWidgetsConfig {
@@ -88,6 +98,8 @@ impl Default for PillWidgetsConfig {
             show_pill_lyrics: true,
             show_currency: false,
             currency_pair: default_currency_pair(),
+            lyrics_offset_ms: 0,
+            lyrics_display_mode: default_lyrics_display_mode(),
         }
     }
 }

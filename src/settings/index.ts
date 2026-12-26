@@ -11,6 +11,7 @@ import {
   rgbToHex,
 } from '../core/skins';
 import {
+  addShortcutDirect,
   checkForUpdates,
   DEFAULT_TABS_CONFIG,
   geminiListModels,
@@ -33,6 +34,7 @@ import {
   pickCustomShortcutEntry,
   recenterIsland,
   removeShortcut,
+  searchCommandItems,
   searchWeatherCities,
   toggleIslandVisible,
   updateChatConfig,
@@ -1159,6 +1161,41 @@ export async function bootstrapSettingsWindow(): Promise<void> {
 
             <div class="settings-row">
               <div class="settings-row-info">
+                <div class="settings-row-label">${tr('Сдвиг текста песен (по умолчанию)', 'Default lyrics offset')}</div>
+                <div class="settings-row-desc">${tr('Синхронизация LRCLIB с YouTube Music / плеером (-5.0s … +5.0s).', 'Sync LRCLIB lyrics with YouTube Music / player (-5.0s … +5.0s).')}</div>
+              </div>
+              <div class="st-slider-group">
+                <input
+                  type="range"
+                  id="st-lyrics-offset"
+                  class="st-range"
+                  min="-5000"
+                  max="5000"
+                  step="100"
+                  value="${config.pill.lyrics_offset_ms ?? 0}"
+                />
+                <span class="st-slider-val" id="st-lyrics-offset-val">${((config.pill.lyrics_offset_ms ?? 0) / 1000).toFixed(1)}s</span>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-label">${tr('Режим отображения текста', 'Default lyrics script mode')}</div>
+                <div class="settings-row-desc">${tr('Оригинал, транслитерация в латиницу (Romaji/Pinyin/Hangul) или оба сразу.', 'Original script, Latin romanization (Romaji/Pinyin/Hangul), or dual view.')}</div>
+              </div>
+              <div class="st-seg">
+                ${(['original', 'latin', 'dual'] as const)
+                  .map((m) => {
+                    const active = (config.pill.lyrics_display_mode || 'original') === m;
+                    const label = m === 'original' ? tr('Ориг.', 'Orig') : m === 'latin' ? 'Latin' : 'Dual';
+                    return `<button type="button" class="st-seg-btn ${active ? 'is-active' : ''}" data-st-lyrics-mode="${m}">${label}</button>`;
+                  })
+                  .join('')}
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
                 <div class="settings-row-label">${tr('Интервал обновления метрик', 'Metrics refresh interval')}</div>
                 <div class="settings-row-desc">${tr('Частота обновления CPU/RAM/сети (по умолчанию 1.5 сек).', 'Polling rate for CPU/RAM/network (default 1.5 s).')}</div>
               </div>
@@ -1327,8 +1364,19 @@ export async function bootstrapSettingsWindow(): Promise<void> {
               <div class="settings-card-title">${tr('Ярлыки приложений', 'App shortcuts')} (${shortcuts.length})</div>
               <button type="button" id="btn-st-add-shortcut" class="st-btn is-primary">
                 ${icons.plus(13)}
-                <span>${tr('Добавить .exe / .lnk', 'Add .exe / .lnk')}</span>
+                <span>${tr('Добавить .exe / .lnk', 'Browse .exe / .lnk')}</span>
               </button>
+            </div>
+            <div class="st-app-search-wrap">
+              <input
+                type="text"
+                id="st-app-search-input"
+                class="st-input"
+                placeholder="${tr('Поиск установленных приложений Windows (без Explorer)…', 'Search installed Windows apps (no Explorer needed)…')}"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <div class="st-app-search-results" id="st-app-search-results"></div>
             </div>
             <div class="st-list">
               ${
@@ -2439,6 +2487,33 @@ export async function bootstrapSettingsWindow(): Promise<void> {
       return;
     }
 
+    const lyricsModeBtn = target.closest<HTMLButtonElement>('[data-st-lyrics-mode]');
+    if (lyricsModeBtn && lyricsModeBtn.dataset.stLyricsMode) {
+      const mode = lyricsModeBtn.dataset.stLyricsMode;
+      void updatePillConfig({ ...config.pill, lyrics_display_mode: mode }).then((updated) => {
+        config = updated;
+        renderAll();
+        showToast(`${tr('Режим текста', 'Lyrics mode')}: ${mode}`);
+      });
+      return;
+    }
+
+    const addWinAppBtn = target.closest<HTMLButtonElement>('[data-st-add-winapp]');
+    if (addWinAppBtn && addWinAppBtn.dataset.stAddWinapp) {
+      const appPath = addWinAppBtn.dataset.stAddWinapp;
+      const appName = addWinAppBtn.dataset.stAddWinappName || '';
+      void addShortcutDirect(appName, appPath).then(async (added) => {
+        if (added) {
+          shortcuts = await getShortcuts();
+          renderAll();
+          showToast(`${tr('Добавлен ярлык', 'Shortcut added')}: ${added.name}`);
+        } else {
+          showToast(tr('Этот ярлык уже добавлен', 'Shortcut already added'));
+        }
+      });
+      return;
+    }
+
     if (target.closest('#btn-st-add-shortcut')) {
       void pickAndAddShortcut().then(async (added) => {
         if (added) {
@@ -2738,6 +2813,53 @@ export async function bootstrapSettingsWindow(): Promise<void> {
   app.addEventListener('input', (event) => {
     const el = event.target as HTMLInputElement;
 
+    if (el.id === 'st-lyrics-offset') {
+      const ms = Number(el.value) || 0;
+      const valEl = document.getElementById('st-lyrics-offset-val');
+      if (valEl) valEl.textContent = `${ms > 0 ? '+' : ''}${(ms / 1000).toFixed(1)}s`;
+      return;
+    }
+
+    if (el.id === 'st-app-search-input') {
+      const resultsEl = document.getElementById('st-app-search-results');
+      if (!resultsEl) return;
+      const q = el.value.trim();
+      if (!q) {
+        resultsEl.innerHTML = '';
+        return;
+      }
+      void searchCommandItems(q)
+        .then((items) => {
+          const apps = items.filter((it) => it.kind === 'app').slice(0, 8);
+          if (apps.length === 0) {
+            resultsEl.innerHTML = `<div class="settings-row-desc">${tr('Ничего не найдено', 'No matching Windows apps found')}</div>`;
+            return;
+          }
+          resultsEl.innerHTML = apps
+            .map(
+              (a) => `
+                <button
+                  type="button"
+                  class="st-app-search-item"
+                  data-st-add-winapp="${escapeHtml(a.path)}"
+                  data-st-add-winapp-name="${escapeHtml(a.name)}"
+                >
+                  <div>
+                    <div class="st-list-name">${escapeHtml(a.name)}</div>
+                    <div class="st-list-sub">${escapeHtml(a.subtitle || a.path)}</div>
+                  </div>
+                  <span>+ ${tr('Добавить', 'Add')}</span>
+                </button>
+              `,
+            )
+            .join('');
+        })
+        .catch(() => {
+          resultsEl.innerHTML = '';
+        });
+      return;
+    }
+
     if (el.id === 'input-tb-new-label') {
       builderNewTabName = el.value;
       return;
@@ -2836,6 +2958,15 @@ export async function bootstrapSettingsWindow(): Promise<void> {
 
   app.addEventListener('change', (event) => {
     const el = event.target as HTMLInputElement;
+
+    if (el.id === 'st-lyrics-offset') {
+      const ms = Math.max(-5000, Math.min(5000, Number(el.value) || 0));
+      void updatePillConfig({ ...config.pill, lyrics_offset_ms: ms }).then((updated) => {
+        config = updated;
+        showToast(`${tr('Сдвиг текста', 'Lyrics offset')}: ${ms > 0 ? '+' : ''}${(ms / 1000).toFixed(1)}s`);
+      });
+      return;
+    }
 
     if (el.id === 'sl-pos-offset-x') {
       const cur = config.island_position || { anchor: 'center', offset_x: 0, offset_y: 0 };

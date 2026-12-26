@@ -95,6 +95,11 @@ pub fn media_seek(state: State<'_, MediaState>, position_ms: u64) {
     send_media_cmd(&state, MediaCommand::Seek(position_ms));
 }
 
+#[tauri::command]
+pub fn media_resync(state: State<'_, MediaState>) {
+    send_media_cmd(&state, MediaCommand::SessionChanged);
+}
+
 fn send_media_cmd(state: &MediaState, cmd: MediaCommand) {
     if let Ok(guard) = state.cmd_tx.lock() {
         if let Some(tx) = guard.as_ref() {
@@ -184,11 +189,37 @@ pub fn start_media_listener(app: AppHandle) {
         attach_active_session(&manager, &tx, &mut active_sub);
         publish_snapshot(&app, &latest_arc, active_sub.as_ref().map(|s| &s.session), &mut thumb_cache, &mut last_sent);
 
-        while let Ok(cmd) = rx.recv() {
+        let mut last_wall = SystemTime::now();
+        loop {
             let mut need_reattach = false;
             let mut need_refresh = false;
 
-            apply_media_command(cmd, &active_sub, &mut need_reattach, &mut need_refresh);
+            // Таймаут 5с: автоматически перечитываем таймлайн во время воспроизведения
+            // или сразу после пробуждения ПК из сна/гибернации (скачок часов > 3с).
+            let recv_res = rx.recv_timeout(Duration::from_secs(5));
+            let now_wall = SystemTime::now();
+            let jumped = now_wall
+                .duration_since(last_wall)
+                .map(|d| d > Duration::from_secs(8))
+                .unwrap_or(false);
+            last_wall = now_wall;
+
+            match recv_res {
+                Ok(cmd) => {
+                    apply_media_command(cmd, &active_sub, &mut need_reattach, &mut need_refresh);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if jumped {
+                        need_reattach = true;
+                        need_refresh = true;
+                    } else if last_sent.as_ref().map(|s| s.is_playing).unwrap_or(false) {
+                        need_refresh = true;
+                    } else {
+                        continue;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
 
             // Короткий дебаунс (40 мс), чтобы объединить пачку одновременных событий GSMTC
             if need_refresh || need_reattach {

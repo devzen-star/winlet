@@ -7,12 +7,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const GITHUB_LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/dfhhgeey/winlet/releases/latest";
-const GITHUB_LATEST_RELEASE_WEB: &str = "https://github.com/dfhhgeey/winlet/releases/latest";
+    "https://api.github.com/repos/devzen-star/winlet/releases/latest";
+const GITHUB_LATEST_RELEASE_WEB: &str = "https://github.com/devzen-star/winlet/releases/latest";
 const GITHUB_EXPANDED_ASSETS_PREFIX: &str =
-    "https://github.com/dfhhgeey/winlet/releases/expanded_assets/";
-const GITHUB_DOWNLOAD_HREF_PREFIX: &str = "/dfhhgeey/winlet/releases/download/";
-const GITHUB_RELEASES_PAGE: &str = "https://github.com/dfhhgeey/winlet/releases";
+    "https://github.com/devzen-star/winlet/releases/expanded_assets/";
+const GITHUB_DOWNLOAD_HREF_PREFIX: &str = "/devzen-star/winlet/releases/download/";
+const GITHUB_RELEASES_PAGE: &str = "https://github.com/devzen-star/winlet/releases";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Deserialize)]
@@ -254,7 +254,7 @@ async fn fetch_latest_via_web(client: &reqwest::Client) -> Result<GithubReleaseR
         .or_else(|| parse_tag_from_release_url(&final_url))
         .ok_or_else(|| "missing tag_name".to_string())?;
 
-    let html_url = format!("https://github.com/dfhhgeey/winlet/releases/tag/{tag_name}");
+    let html_url = format!("https://github.com/devzen-star/winlet/releases/tag/{tag_name}");
     let mut assets = Vec::new();
 
     if is_newer_version(&tag_name, CURRENT_VERSION) {
@@ -726,17 +726,17 @@ mod tests {
     #[test]
     fn parses_tag_from_release_url_variants() {
         assert_eq!(
-            parse_tag_from_release_url("https://github.com/dfhhgeey/winlet/releases/tag/v1.3.0"),
+            parse_tag_from_release_url("https://github.com/devzen-star/winlet/releases/tag/v1.3.0"),
             Some("v1.3.0".to_string())
         );
         assert_eq!(
             parse_tag_from_release_url(
-                "https://github.com/dfhhgeey/winlet/releases/tag/v1.4.2?ref=app#notes"
+                "https://github.com/devzen-star/winlet/releases/tag/v1.4.2?ref=app#notes"
             ),
             Some("v1.4.2".to_string())
         );
         assert_eq!(
-            parse_tag_from_release_url("https://github.com/dfhhgeey/winlet/releases/latest"),
+            parse_tag_from_release_url("https://github.com/devzen-star/winlet/releases/latest"),
             None
         );
     }
@@ -745,25 +745,25 @@ mod tests {
     fn parses_expanded_assets_html_and_picks_asset() {
         let html = r#"
             <ul>
-                <li><a href="/dfhhgeey/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_rus-setup.exe">RUS</a></li>
-                <li><a href="/dfhhgeey/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_rus-setup.exe">DUP</a></li>
-                <li><a href="/dfhhgeey/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_eng-setup.exe">ENG</a></li>
-                <li><a href="/dfhhgeey/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_portable_rus.zip">PRUS</a></li>
+                <li><a href="/devzen-star/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_rus-setup.exe">RUS</a></li>
+                <li><a href="/devzen-star/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_rus-setup.exe">DUP</a></li>
+                <li><a href="/devzen-star/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_eng-setup.exe">ENG</a></li>
+                <li><a href="/devzen-star/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_portable_rus.zip">PRUS</a></li>
             </ul>
         "#;
         let assets = parse_expanded_assets_html(html);
         assert_eq!(assets.len(), 3);
         assert_eq!(
             pick_release_asset(&assets, false, false).map(|a| a.1),
-            Some("https://github.com/dfhhgeey/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_rus-setup.exe".to_string())
+            Some("https://github.com/devzen-star/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_rus-setup.exe".to_string())
         );
         assert_eq!(
             pick_release_asset(&assets, true, false).map(|a| a.1),
-            Some("https://github.com/dfhhgeey/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_eng-setup.exe".to_string())
+            Some("https://github.com/devzen-star/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_eng-setup.exe".to_string())
         );
         assert_eq!(
             pick_release_asset(&assets, false, true).map(|a| a.1),
-            Some("https://github.com/dfhhgeey/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_portable_rus.zip".to_string())
+            Some("https://github.com/devzen-star/winlet/releases/download/v1.4.0/Win.Island_1.4.0_x64_portable_rus.zip".to_string())
         );
     }
 }

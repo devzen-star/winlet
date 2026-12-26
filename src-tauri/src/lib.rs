@@ -50,20 +50,22 @@ use crate::modules::control::{
 };
 use crate::modules::indicators::{get_pill_indicators, start_indicators_monitor, IndicatorsState};
 use crate::modules::launcher::{
-    action_open_terminal, action_screenshot_fullscreen, add_shortcuts_from_paths,
-    ensure_shortcut_icons, get_shortcuts, launch_shortcut, pick_and_add_shortcut,
-    pick_custom_shortcut_entry, remove_shortcut, reorder_shortcuts,
+    action_open_terminal, action_screenshot_fullscreen, add_shortcut_direct,
+    add_shortcuts_from_paths, ensure_shortcut_icons, get_shortcuts, launch_shortcut,
+    pick_and_add_shortcut, pick_custom_shortcut_entry, remove_shortcut, reorder_shortcuts,
 };
 use crate::modules::media::{
-    fetch_lyrics, get_media_state, get_volume, media_next, media_play_pause, media_prev,
-    media_seek, set_volume, start_audio_meter, start_media_listener, start_volume_listener,
-    toggle_mute, LyricsCache, MediaState, VolumeState,
+    fetch_lyrics, get_lyrics_offsets, get_media_state, get_volume, media_next, media_play_pause,
+    media_prev, media_resync, media_seek, romanize_lyrics, set_lyrics_offset, set_volume,
+    start_audio_meter, start_media_listener, start_volume_listener, toggle_mute, LyricsCache,
+    MediaState, VolumeState,
 };
 use crate::modules::notes::{get_notes_data, save_notes_data, NotesState};
 use crate::modules::phone::{
     get_phone_status, phone_clear_items, phone_copy_text, phone_open_receive_dir,
     phone_pick_and_share_files, phone_remove_item, phone_share_clipboard, phone_share_from_shelf,
-    phone_share_text, start_phone_server, stop_phone_server, PhoneBridgeState,
+    phone_share_text, phone_usb_devices, phone_usb_mirror, phone_usb_wake, start_phone_server,
+    stop_phone_server, PhoneBridgeState,
 };
 use crate::modules::recorder::{
     cancel_screen_recording, get_recording_state, start_screen_recording, stop_screen_recording,
@@ -301,12 +303,17 @@ pub fn run() {
             media_next,
             media_prev,
             media_seek,
+            media_resync,
             get_volume,
             set_volume,
             toggle_mute,
             fetch_lyrics,
+            get_lyrics_offsets,
+            set_lyrics_offset,
+            romanize_lyrics,
             get_shortcuts,
             pick_and_add_shortcut,
+            add_shortcut_direct,
             remove_shortcut,
             reorder_shortcuts,
             launch_shortcut,
@@ -387,6 +394,9 @@ pub fn run() {
             phone_clear_items,
             phone_copy_text,
             phone_open_receive_dir,
+            phone_usb_devices,
+            phone_usb_wake,
+            phone_usb_mirror,
             get_agents_state,
             resolve_agent_decision,
             install_opencode_plugin,
