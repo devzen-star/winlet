@@ -863,11 +863,11 @@ body {
   position: relative;
   z-index: 1;
   flex: 1;
-  min-height: 54px;
-  max-height: 82px;
+  min-height: 76px;
+  max-height: 118px;
   display: flex;
   flex-direction: column;
-  padding: 7px 10px;
+  padding: 5px 9px 7px;
   border-radius: 11px;
   background: rgba(0, 0, 0, 0.28);
   border: 1px solid rgba(255, 255, 255, 0.07);
@@ -1023,6 +1023,213 @@ body {
   border-color: rgba(96, 165, 250, 0.4);
 }
 
+/* AI Tasks live checklist cards (Agents tab + To-Do List widget) */
+.agents-tasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.ai-task-card {
+  padding: 7px 8px;
+  border-radius: 9px;
+  background: rgba(96, 165, 250, 0.08);
+  border: 1px solid rgba(96, 165, 250, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-task-card.is-compact {
+  margin-bottom: 6px;
+  padding: 6px 7px;
+}
+
+.ai-task-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ai-task-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-task-count {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(191, 219, 254, 0.9);
+}
+
+.ai-task-progress {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.ai-task-progress-fill {
+  height: 100%;
+  background: #60a5fa;
+  transition: width 220ms ease;
+}
+
+.ai-task-meta {
+  display: flex;
+  align-items: center;
+}
+
+.ai-task-cwd {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(191, 219, 254, 0.85);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
+.ai-task-cwd:hover {
+  background: rgba(96, 165, 250, 0.22);
+  color: #fff;
+}
+
+.ai-task-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.ai-task-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: rgba(244, 244, 246, 0.8);
+}
+
+.ai-task-row.is-done {
+  color: rgba(134, 239, 172, 0.85);
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+
+.ai-task-row.is-in_progress {
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+.ai-task-row.is-failed {
+  color: #fca5a5;
+}
+
+.ai-task-glyph {
+  width: 11px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.ai-task-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* In-island Windows App Search Popup */
+.island-app-picker {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(8, 10, 16, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.island-app-picker-card {
+  width: 100%;
+  max-width: 440px;
+  max-height: 310px;
+  background: rgba(22, 24, 34, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.island-app-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.island-app-picker-head-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.island-app-picker-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.island-app-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.island-app-picker-row:hover {
+  background: rgba(96, 165, 250, 0.18);
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+.island-app-picker-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-app-picker-add {
+  font-size: 10px;
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+
 .player-lyrics-plain {
   font-size: 11px;
   line-height: 1.4;
@@ -1133,6 +1340,7 @@ body {
 
 .shortcut-item {
   display: inline-flex;
+  flex-shrink: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;

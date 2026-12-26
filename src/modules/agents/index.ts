@@ -1,6 +1,58 @@
 import { tr } from '../../core/i18n';
-import type { AgentsSnapshotPayload, AgentStatusItem } from '../../core/types';
+import type { AgentsSnapshotPayload, AgentStatusItem, AgentTaskList } from '../../core/types';
 import { icons } from '../../ui/icons';
+
+function renderTaskStatusGlyph(status: string): string {
+  switch (status) {
+    case 'done':
+      return '✓';
+    case 'in_progress':
+      return '⟳';
+    case 'failed':
+      return '✕';
+    case 'skipped':
+      return '–';
+    default:
+      return '○';
+  }
+}
+
+export function renderAgentTaskListsHtml(taskLists: AgentTaskList[] | undefined, compact = false): string {
+  if (!taskLists || taskLists.length === 0) return '';
+  return taskLists
+    .map((tl) => {
+      const done = tl.items.filter((i) => i.status === 'done').length;
+      const total = tl.items.length;
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      const cwdHtml = tl.cwd
+        ? `<button type="button" class="ai-task-cwd" data-agent-open-cwd="${escapeHtml(tl.cwd)}" title="${escapeHtml(tl.cwd)}">${icons.folderOpen(10)} ${escapeHtml(tl.cwd.split(/[\\/]/).filter(Boolean).pop() || tl.cwd)}</button>`
+        : '';
+      const rowsHtml = tl.items
+        .map(
+          (it) => `
+            <div class="ai-task-row is-${escapeHtml(it.status)}">
+              <span class="ai-task-glyph">${renderTaskStatusGlyph(it.status)}</span>
+              <span class="ai-task-text" title="${escapeHtml(it.text)}">${escapeHtml(it.text)}</span>
+            </div>
+          `,
+        )
+        .join('');
+      return `
+        <div class="ai-task-card ${compact ? 'is-compact' : ''}">
+          <div class="ai-task-head">
+            <span class="agent-origin-tag is-${escapeHtml(tl.agent)}">${escapeHtml(tl.label)}</span>
+            <span class="ai-task-title" title="${escapeHtml(tl.title)}">${escapeHtml(tl.title)}</span>
+            <span class="ai-task-count">${done}/${total}</span>
+            <button type="button" class="agent-clear-btn" data-agent-clear-tasks="${escapeHtml(tl.agent)}" title="${tr('Очистить', 'Clear')}">×</button>
+          </div>
+          <div class="ai-task-progress"><div class="ai-task-progress-fill" style="width: ${pct}%"></div></div>
+          ${cwdHtml ? `<div class="ai-task-meta">${cwdHtml}</div>` : ''}
+          <div class="ai-task-items">${rowsHtml}</div>
+        </div>
+      `;
+    })
+    .join('');
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -144,6 +196,19 @@ export function renderAgentsTab(snap: AgentsSnapshotPayload): string {
       </div>
 
       <div class="agents-right-col">
+        ${
+          snap.task_lists && snap.task_lists.length > 0
+            ? `
+          <div class="agents-section-head">
+            <span>AI Tasks (${snap.task_lists.length})</span>
+            <button type="button" class="agent-clear-btn" id="btn-agent-clear-tasks">${icons.trash(11)} ${tr('Очистить', 'Clear')}</button>
+          </div>
+          <div class="agents-tasks-list">
+            ${renderAgentTaskListsHtml(snap.task_lists, false)}
+          </div>
+        `
+            : ''
+        }
         <div class="agents-section-head">
           <span>${tr('Запросы на действие', 'Action requests')} (${snap.pending_decisions.length})</span>
         </div>

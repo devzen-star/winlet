@@ -1344,6 +1344,16 @@ export async function clearAgentsHistory(): Promise<AgentsSnapshotPayload> {
   return invoke<AgentsSnapshotPayload>('clear_agents_history');
 }
 
+export async function clearAgentTasks(agent?: string): Promise<AgentsSnapshotPayload> {
+  if (!isTauriEnv()) return EMPTY_AGENTS_SNAPSHOT;
+  return invoke<AgentsSnapshotPayload>('clear_agent_tasks', { agent: agent || null });
+}
+
+export async function openAgentCwd(path: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke('open_agent_cwd', { path });
+}
+
 export async function listenAgentsUpdated(
   handler: (payload: AgentsSnapshotPayload) => void,
 ): Promise<UnlistenFn | null> {

@@ -361,7 +361,7 @@ export class IslandController {
   public collapseByUser(): void {
     this.clearTimers();
     this.pinnedOpen = false;
-    this.suppressExpand(300);
+    this.suppressExpand(480);
     if (this.state === 'expanded' || this.state === 'compact') {
       this.transitionTo('idle');
     }
@@ -470,6 +470,7 @@ export class IslandController {
         this.collapseTimer = window.setTimeout(() => {
           this.collapseTimer = null;
           if (!this.pointerInside && !this.pinnedOpen && this.state === 'expanded') {
+            this.suppressExpand(380);
             this.transitionTo('idle');
           }
         }, this.config.collapse_delay_ms);
@@ -528,6 +529,7 @@ export class IslandController {
       }, 95);
     } else if (prevState === 'expanded') {
       this.callbacks.onContentVisibilityChange(false);
+      this.suppressExpand(380);
     }
 
     this.callbacks.onStateChange(nextState);

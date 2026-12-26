@@ -5,7 +5,9 @@ import {
 import {
   actionOpenTerminal,
   actionScreenshotFullscreen,
+  addShortcutDirect,
   cancelScreenRecording,
+  clearAgentTasks,
   EMPTY_AGENTS_SNAPSHOT,
   EMPTY_INDICATORS,
   EMPTY_PHONE_STATUS,
@@ -31,16 +33,20 @@ import {
   hideChatWebviews,
   launchShortcut,
   mediaResync,
+  openAgentCwd,
   openExternalTarget,
   openSettingsWindow,
   phoneUsbDevices,
   phoneUsbMirror,
   phoneUsbWake,
+  pickAndAddShortcut,
+  pickCustomShortcutEntry,
   removeShortcut,
   reorderShortcuts,
   resolveAgentDecision,
   romanizeLyrics,
   saveNotesData,
+  searchCommandItems,
   setLyricsOffset,
   setShelfTabActive,
   setWindowFocusable,
@@ -590,21 +596,168 @@ export async function bootstrapIsland(): Promise<void> {
     const isWorking = agentsSnap.active_agents.some(
       (a) => a.state === 'working' || a.state === 'thinking',
     );
+    const firstTask = agentsSnap.task_lists && agentsSnap.task_lists[0];
+    const doneTasks = firstTask ? firstTask.items.filter((i) => i.status === 'done').length : 0;
+    const totalTasks = firstTask ? firstTask.items.length : 0;
+    const hasActiveTask = totalTasks > 0 && doneTasks < totalTasks;
     openAgentsBtn.classList.toggle('is-active', controller?.getActiveTab() === 'agents');
-    openAgentsBtn.classList.toggle('is-agent-busy', isWorking && pendingCount === 0);
+    openAgentsBtn.classList.toggle('is-agent-busy', (isWorking || hasActiveTask) && pendingCount === 0);
     openAgentsBtn.classList.toggle('is-agent-waiting', pendingCount > 0);
     if (agentsHdrBadge) {
-      agentsHdrBadge.hidden = pendingCount === 0;
       if (pendingCount > 0) {
+        agentsHdrBadge.hidden = false;
         agentsHdrBadge.textContent = String(pendingCount);
+      } else if (hasActiveTask) {
+        agentsHdrBadge.hidden = false;
+        agentsHdrBadge.textContent = `${doneTasks}/${totalTasks}`;
+      } else {
+        agentsHdrBadge.hidden = true;
       }
     }
   };
 
+  const openAppPicker = (customDockWidgetId?: string): void => {
+    const existing = document.getElementById('island-app-picker');
+    existing?.remove();
+
+    controller.setPinnedOpen(true);
+    void setWindowFocusable(true);
+
+    const overlay = document.createElement('div');
+    overlay.id = 'island-app-picker';
+    overlay.className = 'island-app-picker';
+    overlay.innerHTML = `
+      <div class="island-app-picker-card">
+        <div class="island-app-picker-head">
+          <span>${tr('Поиск приложений Windows', 'Search Windows Apps')}</span>
+          <div class="island-app-picker-head-actions">
+            <button type="button" class="lyrics-tool-btn" id="btn-picker-browse">Browse .exe</button>
+            <button type="button" class="lyrics-tool-btn" id="btn-picker-close">×</button>
+          </div>
+        </div>
+        <input
+          type="text"
+          id="island-app-picker-input"
+          class="wg-input"
+          placeholder="${tr('Ketik nama aplikasi (Chrome, Spotify, Word…)', 'Type app name (Chrome, Spotify, Word…)')}"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div class="island-app-picker-results" id="island-app-picker-results">
+          <div class="wg-muted">${tr('Ketik untuk mencari aplikasi terinstal…', 'Type to search installed Windows apps…')}</div>
+        </div>
+      </div>
+    `;
+    tabContent.appendChild(overlay);
+
+    const input = overlay.querySelector<HTMLInputElement>('#island-app-picker-input');
+    const resultsEl = overlay.querySelector<HTMLElement>('#island-app-picker-results');
+    const closePicker = (): void => {
+      overlay.remove();
+      void setWindowFocusable(false);
+      controller.setPinnedOpen(false);
+    };
+
+    const escapeAttr = (s: string): string =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const renderResults = (query: string): void => {
+      if (!resultsEl) return;
+      void searchCommandItems(query).then((items) => {
+        const apps = items.filter((it) => it.kind === 'app').slice(0, 14);
+        if (apps.length === 0) {
+          resultsEl.innerHTML = `<div class="wg-muted">${tr('Tidak ditemukan', 'No matching apps found')}</div>`;
+          return;
+        }
+        resultsEl.innerHTML = apps
+          .map(
+            (a) => `
+              <button
+                type="button"
+                class="island-app-picker-row"
+                data-picker-path="${escapeAttr(a.path)}"
+                data-picker-name="${escapeAttr(a.name)}"
+              >
+                <span class="island-app-picker-name">${escapeAttr(a.name)}</span>
+                <span class="island-app-picker-add">+ Add</span>
+              </button>
+            `,
+          )
+          .join('');
+      });
+    };
+
+    input?.focus();
+    renderResults('');
+    input?.addEventListener('input', () => renderResults(input.value.trim()));
+    input?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closePicker();
+      }
+    });
+
+    overlay.addEventListener('click', (ev) => {
+      const t = ev.target as HTMLElement;
+      if (t === overlay || t.closest('#btn-picker-close')) {
+        closePicker();
+        return;
+      }
+      if (t.closest('#btn-picker-browse')) {
+        closePicker();
+        controller.setPinnedOpen(true);
+        const task = customDockWidgetId
+          ? pickCustomShortcutEntry().then((added) => {
+              if (added) {
+                void updateCustomDockItems(customDockWidgetId, (items) =>
+                  items.some((s) => s.path.toLowerCase() === added.path.toLowerCase())
+                    ? items
+                    : [...items, added],
+                );
+              }
+            })
+          : pickAndAddShortcut().then((added) => {
+              if (added) {
+                controller.showNotification({
+                  title: tr('Ярлык добавлен', 'Shortcut added'),
+                  subtitle: added.name,
+                  durationMs: 2400,
+                });
+              }
+            });
+        void task.finally(() => controller.setPinnedOpen(false));
+        return;
+      }
+      const row = t.closest<HTMLButtonElement>('[data-picker-path]');
+      if (row && row.dataset.pickerPath) {
+        const appPath = row.dataset.pickerPath;
+        const appName = row.dataset.pickerName || '';
+        closePicker();
+        void addShortcutDirect(appName, appPath).then((added) => {
+          if (added && customDockWidgetId) {
+            void updateCustomDockItems(customDockWidgetId, (items) =>
+              items.some((s) => s.path.toLowerCase() === added.path.toLowerCase())
+                ? items
+                : [...items, added],
+            );
+          } else if (added) {
+            controller.showNotification({
+              title: tr('Ярлык добавлен', 'Shortcut added'),
+              subtitle: added.name,
+              durationMs: 2400,
+            });
+          }
+        });
+      }
+    });
+  };
+
   const refreshAgentsTabSlot = (): void => {
     const slot = document.getElementById('agents-tab-slot');
-    if (!slot) return;
-    slot.innerHTML = renderAgentsTab(agentsSnap);
+    if (slot) {
+      slot.innerHTML = renderAgentsTab(agentsSnap);
+    }
+    patchWidgetsByKind('todo_list');
   };
 
   const showAgentDecisionPrompt = (item: AgentDecisionItem): void => {
@@ -1278,6 +1431,7 @@ export async function bootstrapIsland(): Promise<void> {
       systemWidgets,
       extraWidgets,
       pillConfig: config.pill,
+      agentTaskLists: agentsSnap.task_lists,
     };
   };
 
@@ -2829,11 +2983,53 @@ export async function bootstrapIsland(): Promise<void> {
     loadLyricsForCurrentTrack,
     handleActionTileClick,
     updateCustomDockItems,
+    openAppPicker,
     applyVisualConfig,
   };
 
+  // Mouse-wheel horizontal scroll for shortcuts dock
+  tabContent.addEventListener(
+    'wheel',
+    (event) => {
+      const dockList = (event.target as HTMLElement).closest<HTMLElement>('.shortcuts-list');
+      if (!dockList) return;
+      if (dockList.scrollWidth > dockList.clientWidth && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+        event.preventDefault();
+        dockList.scrollLeft += event.deltaY;
+      }
+    },
+    { passive: false },
+  );
+
   tabContent.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
+    if (target.closest('#island-app-picker')) return;
+
+    // AI Tasks: open working folder in Explorer or clear checklists
+    const openCwdBtn = target.closest<HTMLButtonElement>('[data-agent-open-cwd]');
+    if (openCwdBtn && openCwdBtn.dataset.agentOpenCwd) {
+      void openAgentCwd(openCwdBtn.dataset.agentOpenCwd);
+      return;
+    }
+
+    const clearOneBtn = target.closest<HTMLButtonElement>('[data-agent-clear-tasks]');
+    if (clearOneBtn && clearOneBtn.dataset.agentClearTasks) {
+      void clearAgentTasks(clearOneBtn.dataset.agentClearTasks).then((snap) => {
+        agentsSnap = snap;
+        refreshAgentsTabSlot();
+        updateAgentsHeaderBtn();
+      });
+      return;
+    }
+
+    if (target.closest('#btn-agent-clear-tasks')) {
+      void clearAgentTasks().then((snap) => {
+        agentsSnap = snap;
+        refreshAgentsTabSlot();
+        updateAgentsHeaderBtn();
+      });
+      return;
+    }
 
     // Lyrics toolbar: offset -0.5s / reset / +0.5s, Original/Latin/Dual toggle, Resync
     if (target.closest('#btn-lyric-off-minus') || target.closest('#btn-lyric-off-plus') || target.closest('#btn-lyric-off-reset')) {

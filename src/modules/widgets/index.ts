@@ -1,5 +1,6 @@
 import { tr } from '../../core/i18n';
 import type {
+  AgentTaskList,
   AppShortcut,
   AudioSessionInfo,
   ControlSnapshot,
@@ -290,6 +291,7 @@ export interface WidgetsRenderContext {
   systemWidgets?: SystemWidgetsRuntime;
   extraWidgets?: ExtraWidgetsRuntime;
   pillConfig?: PillWidgetsConfig;
+  agentTaskLists?: AgentTaskList[];
 }
 
 function escapeHtml(text: string): string {
@@ -734,7 +736,7 @@ function renderSingleWidget(widget: TabWidgetInstance, ctx: WidgetsRenderContext
     case 'quick_timers':
       return renderQuickTimersWidget(widget, ctx.timers);
     case 'todo_list':
-      return renderTodoWidget(widget);
+      return renderTodoWidget(widget, ctx.agentTaskLists);
     case 'habit_tracker':
       return renderHabitTrackerWidget(widget);
     case 'date_countdown':

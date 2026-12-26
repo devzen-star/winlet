@@ -1,6 +1,7 @@
 import { tr } from '../../core/i18n';
-import type { TabWidgetInstance } from '../../core/types';
+import type { AgentTaskList, TabWidgetInstance } from '../../core/types';
 import { icons } from '../../ui/icons';
+import { renderAgentTaskListsHtml } from '../agents';
 import { formatRecDuration } from '../stats';
 
 export interface TodoItem {
@@ -122,12 +123,16 @@ export function getDefaultCountdownTarget(): { label: string; date: string } {
   };
 }
 
-// 16. Мини-список дел (To-Do)
-export function renderTodoWidget(widget: TabWidgetInstance): string {
+// 16. Мини-список дел (To-Do) + live чеклисты ИИ-агентов (POST /hook/tasks)
+export function renderTodoWidget(
+  widget: TabWidgetInstance,
+  aiTaskLists?: AgentTaskList[],
+): string {
   const heading = (widget.title || '').trim() || tr('Список дел', 'To-Do List');
   const items = getTodosFromWidget(widget);
   const doneCount = items.filter((i) => i.done).length;
   const sorted = [...items].sort((a, b) => Number(a.done) - Number(b.done));
+  const aiHtml = renderAgentTaskListsHtml(aiTaskLists, true);
 
   const listHtml =
     sorted.length > 0
@@ -167,7 +172,7 @@ export function renderTodoWidget(widget: TabWidgetInstance): string {
           }
         </div>
       </div>
-      <div class="wg-todo-list">${listHtml}</div>
+      <div class="wg-todo-list">${aiHtml}${listHtml}</div>
       <div class="wg-inline-add">
         <input
           type="text"

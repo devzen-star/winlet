@@ -1280,42 +1280,50 @@ export function handleCoreTabClick(
       return true;
     }
 
-    // 2. Кнопка «+» добавления ярлыка (общий или тематический док)
+    // 2. Кнопка «+» добавления ярлыка (поиск приложений Windows внутри острова + Browse .exe)
     const customDockAdd = target.closest<HTMLButtonElement>('[data-custom-dock-add]');
     if (customDockAdd && customDockAdd.dataset.customDockAdd) {
       const dockWidgetId = customDockAdd.dataset.customDockAdd;
-      ctx.controller.setPinnedOpen(true);
-      void pickCustomShortcutEntry()
-        .then((added) => {
-          if (added) {
-            void updateCustomDockItems(dockWidgetId, (items) =>
-              items.some((s) => s.path.toLowerCase() === added.path.toLowerCase())
-                ? items
-                : [...items, added],
-            );
-          }
-        })
-        .finally(() => {
-          ctx.controller.setPinnedOpen(false);
-        });
+      if (typeof ctx.openAppPicker === 'function') {
+        ctx.openAppPicker(dockWidgetId);
+      } else {
+        ctx.controller.setPinnedOpen(true);
+        void pickCustomShortcutEntry()
+          .then((added) => {
+            if (added) {
+              void updateCustomDockItems(dockWidgetId, (items) =>
+                items.some((s) => s.path.toLowerCase() === added.path.toLowerCase())
+                  ? items
+                  : [...items, added],
+              );
+            }
+          })
+          .finally(() => {
+            ctx.controller.setPinnedOpen(false);
+          });
+      }
       return true;
     }
 
     if (target.closest('#btn-add-shortcut')) {
-      ctx.controller.setPinnedOpen(true);
-      void pickAndAddShortcut()
-        .then((added) => {
-          if (added) {
-            ctx.controller.showNotification({
-              title: tr('Ярлык добавлен', 'Shortcut added'),
-              subtitle: added.name,
-              durationMs: 2400,
-            });
-          }
-        })
-        .finally(() => {
-          ctx.controller.setPinnedOpen(false);
-        });
+      if (typeof ctx.openAppPicker === 'function') {
+        ctx.openAppPicker(undefined);
+      } else {
+        ctx.controller.setPinnedOpen(true);
+        void pickAndAddShortcut()
+          .then((added) => {
+            if (added) {
+              ctx.controller.showNotification({
+                title: tr('Ярлык добавлен', 'Shortcut added'),
+                subtitle: added.name,
+                durationMs: 2400,
+              });
+            }
+          })
+          .finally(() => {
+            ctx.controller.setPinnedOpen(false);
+          });
+      }
       return true;
     }
 

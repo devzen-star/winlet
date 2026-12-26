@@ -668,11 +668,26 @@ export interface AgentHistoryItem {
   created_at: number;
 }
 
+export interface AgentTaskItem {
+  text: string;
+  status: 'pending' | 'in_progress' | 'done' | 'failed' | 'skipped' | string;
+}
+
+export interface AgentTaskList {
+  agent: string;
+  label: string;
+  title: string;
+  cwd: string | null;
+  items: AgentTaskItem[];
+  updated_at: number;
+}
+
 export interface AgentsSnapshotPayload {
   port: number;
   active_agents: AgentStatusItem[];
   pending_decisions: AgentDecisionItem[];
   history: AgentHistoryItem[];
+  task_lists?: AgentTaskList[];
   opencode_plugin_installed: boolean;
   opencode_plugin_path: string;
   antigravity_hook_cmd: string;

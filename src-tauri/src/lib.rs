@@ -20,8 +20,9 @@ use crate::core::window::{
     LastForegroundHwnd,
 };
 use crate::modules::agents::{
-    clear_agents_history, get_agents_state, install_opencode_plugin, resolve_agent_decision,
-    start_agents_hook_server, uninstall_opencode_plugin, AgentsBridgeState,
+    clear_agent_tasks, clear_agents_history, get_agents_state, install_opencode_plugin,
+    open_agent_cwd, resolve_agent_decision, start_agents_hook_server, uninstall_opencode_plugin,
+    AgentsBridgeState,
 };
 use crate::modules::chat::gemini::{
     gemini_cancel_generation, gemini_list_models, gemini_pick_images,
@@ -402,6 +403,8 @@ pub fn run() {
             install_opencode_plugin,
             uninstall_opencode_plugin,
             clear_agents_history,
+            clear_agent_tasks,
+            open_agent_cwd,
             start_voice_typing,
             fix_selection_layout,
             update_tabs_config,

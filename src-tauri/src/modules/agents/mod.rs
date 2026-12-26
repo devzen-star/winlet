@@ -49,6 +49,30 @@ pub struct AgentHistoryItem {
     pub created_at: u64,
 }
 
+fn default_task_status() -> String {
+    "pending".to_string()
+}
+
+/// Один пункт чеклиста задачи от ИИ-агента
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentTaskItem {
+    pub text: String,
+    /// `"pending" | "in_progress" | "done" | "failed" | "skipped"`
+    #[serde(default = "default_task_status")]
+    pub status: String,
+}
+
+/// Активный чеклист задачи от любого ИИ-агента (Antigravity, OpenCode, Claude, Codex и др.)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentTaskList {
+    pub agent: String,
+    pub label: String,
+    pub title: String,
+    pub cwd: Option<String>,
+    pub items: Vec<AgentTaskItem>,
+    pub updated_at: u64,
+}
+
 /// Снимок состояния модуля ИИ-агентов для фронтенда
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentsSnapshotPayload {
@@ -56,6 +80,7 @@ pub struct AgentsSnapshotPayload {
     pub active_agents: Vec<AgentStatusItem>,
     pub pending_decisions: Vec<AgentDecisionItem>,
     pub history: Vec<AgentHistoryItem>,
+    pub task_lists: Vec<AgentTaskList>,
     pub opencode_plugin_installed: bool,
     pub opencode_plugin_path: String,
     pub antigravity_hook_cmd: String,
@@ -108,9 +133,22 @@ struct IncomingDecisionReq {
     timeout_sec: Option<u64>,
 }
 
+#[derive(Debug, Deserialize)]
+struct IncomingTasksReq {
+    #[serde(default)]
+    agent: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    items: Vec<AgentTaskItem>,
+}
+
 struct AgentsInner {
     port: u16,
     agents: HashMap<String, AgentStatusItem>,
+    tasks: HashMap<String, AgentTaskList>,
     pending: Vec<AgentDecisionItem>,
     waiters: HashMap<String, mpsc::Sender<AgentDecisionReply>>,
     history: Vec<AgentHistoryItem>,
@@ -121,6 +159,7 @@ impl Default for AgentsInner {
         Self {
             port: AGENTS_HOOK_PORT,
             agents: HashMap::new(),
+            tasks: HashMap::new(),
             pending: Vec::new(),
             waiters: HashMap::new(),
             history: Vec::new(),
@@ -147,13 +186,45 @@ fn now_millis() -> u128 {
         .unwrap_or(0)
 }
 
-/// Нормализует имя агента: поддерживаются Antigravity и OpenCode
+/// Нормализует имя любого ИИ-агента (Antigravity, OpenCode, Claude, Codex и др.)
 fn normalize_agent_id(raw: &str) -> (String, String) {
-    let lower = raw.trim().to_lowercase();
+    let trimmed = raw.trim();
+    let lower = trimmed.to_lowercase();
+    if lower.is_empty() || lower.contains("antigravity") || lower == "antiv" || lower == "agy" {
+        return ("antigravity".to_string(), "Antigravity".to_string());
+    }
     if lower.contains("opencode") || lower.contains("open-code") || lower == "oc" {
-        ("opencode".to_string(), "OpenCode".to_string())
-    } else {
-        ("antigravity".to_string(), "Antigravity".to_string())
+        return ("opencode".to_string(), "OpenCode".to_string());
+    }
+    if lower.contains("claude") {
+        return ("claude".to_string(), "Claude".to_string());
+    }
+    if lower.contains("codex") {
+        return ("codex".to_string(), "Codex".to_string());
+    }
+    let clean_id: String = lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect();
+    if clean_id.is_empty() {
+        return ("antigravity".to_string(), "Antigravity".to_string());
+    }
+    let mut chars = trimmed.chars();
+    let label = match chars.next() {
+        Some(f) => format!("{}{}", f.to_uppercase(), chars.as_str()),
+        None => clean_id.clone(),
+    };
+    (clean_id, label)
+}
+
+fn normalize_task_status(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "done" | "completed" | "complete" | "checked" | "ok" | "x" => "done".to_string(),
+        "in_progress" | "active" | "working" | "running" | "doing" => "in_progress".to_string(),
+        "failed" | "error" => "failed".to_string(),
+        "skipped" | "cancel" | "cancelled" => "skipped".to_string(),
+        _ => "pending".to_string(),
     }
 }
 
@@ -298,12 +369,21 @@ fn build_snapshot(inner: &AgentsInner) -> AgentsSnapshotPayload {
         .collect();
     active_agents.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 
+    let mut task_lists: Vec<AgentTaskList> = inner
+        .tasks
+        .values()
+        .filter(|t| !t.items.is_empty() && now.saturating_sub(t.updated_at) < 21_600)
+        .cloned()
+        .collect();
+    task_lists.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+
     let plugin_path = opencode_plugin_path();
     AgentsSnapshotPayload {
         port: inner.port,
         active_agents,
         pending_decisions: inner.pending.clone(),
         history: inner.history.clone(),
+        task_lists,
         opencode_plugin_installed: plugin_path.exists(),
         opencode_plugin_path: plugin_path.to_string_lossy().to_string(),
         antigravity_hook_cmd: build_antigravity_hook_snippet(inner.port),
@@ -412,9 +492,28 @@ fn handle_hook_connection(
             .map(|g| g.port)
             .unwrap_or(AGENTS_HOOK_PORT);
         let body = format!(
-            r#"{{"ok":true,"app":"win-island","port":{port},"agents":["antigravity","opencode"]}}"#
+            r#"{{"ok":true,"app":"win-island","port":{port},"endpoints":["/hook/status","/hook/tasks","/hook/decision"]}}"#
         );
         write_json(&mut stream, "200 OK", &body);
+        return;
+    }
+
+    if method == "GET" && path == "/hook/tasks" {
+        let list: Vec<AgentTaskList> = inner_arc
+            .lock()
+            .map(|g| g.tasks.values().cloned().collect())
+            .unwrap_or_default();
+        let body = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string());
+        write_json(&mut stream, "200 OK", &body);
+        return;
+    }
+
+    if method == "DELETE" && path == "/hook/tasks" {
+        if let Ok(mut guard) = inner_arc.lock() {
+            guard.tasks.clear();
+        }
+        emit_agents_snapshot(app, inner_arc);
+        write_json(&mut stream, "200 OK", r#"{"ok":true}"#);
         return;
     }
 
@@ -504,6 +603,89 @@ fn handle_hook_connection(
                 );
             }
 
+            write_json(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+        "/hook/tasks" => {
+            let Ok(req) = serde_json::from_str::<IncomingTasksReq>(&body_text) else {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    r#"{"ok":false,"error":"invalid json"}"#,
+                );
+                return;
+            };
+            let (agent, label) = normalize_agent_id(&req.agent);
+            let normalized_items: Vec<AgentTaskItem> = req
+                .items
+                .into_iter()
+                .filter(|it| !it.text.trim().is_empty())
+                .take(30)
+                .map(|it| AgentTaskItem {
+                    text: it.text.trim().to_string(),
+                    status: normalize_task_status(&it.status),
+                })
+                .collect();
+
+            let done = normalized_items.iter().filter(|i| i.status == "done").count();
+            let total = normalized_items.len();
+
+            if let Ok(mut guard) = inner_arc.lock() {
+                if total == 0 {
+                    guard.tasks.remove(&agent);
+                } else {
+                    let title = if req.title.trim().is_empty() {
+                        format!("{label} Checklist")
+                    } else {
+                        req.title.trim().to_string()
+                    };
+                    let cwd = req.cwd.filter(|s| !s.trim().is_empty());
+                    guard.tasks.insert(
+                        agent.clone(),
+                        AgentTaskList {
+                            agent: agent.clone(),
+                            label: label.clone(),
+                            title: title.clone(),
+                            cwd: cwd.clone(),
+                            items: normalized_items,
+                            updated_at: now_secs(),
+                        },
+                    );
+                    let st = if done == total {
+                        "done"
+                    } else {
+                        "working"
+                    };
+                    guard.agents.insert(
+                        agent.clone(),
+                        AgentStatusItem {
+                            agent,
+                            label,
+                            state: st.to_string(),
+                            detail: format!("{title} ({done}/{total})"),
+                            cwd,
+                            updated_at: now_secs(),
+                        },
+                    );
+                }
+            }
+
+            emit_agents_snapshot(app, inner_arc);
+            let resp = format!(r#"{{"ok":true,"done":{done},"total":{total}}}"#);
+            write_json(&mut stream, "200 OK", &resp);
+        }
+        "/hook/tasks/clear" => {
+            let target_agent = serde_json::from_str::<serde_json::Value>(&body_text)
+                .ok()
+                .and_then(|v| v.get("agent").and_then(|a| a.as_str()).map(str::to_string));
+            if let Ok(mut guard) = inner_arc.lock() {
+                if let Some(raw) = target_agent.filter(|s| !s.trim().is_empty()) {
+                    let (id, _) = normalize_agent_id(&raw);
+                    guard.tasks.remove(&id);
+                } else {
+                    guard.tasks.clear();
+                }
+            }
+            emit_agents_snapshot(app, inner_arc);
             write_json(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
         "/hook/decision" => {
@@ -777,4 +959,39 @@ pub fn clear_agents_history(
     };
     let _ = app.emit("island:agents-updated", &snap);
     snap
+}
+
+#[tauri::command]
+pub fn clear_agent_tasks(
+    app: AppHandle,
+    state: State<'_, AgentsBridgeState>,
+    agent: Option<String>,
+) -> AgentsSnapshotPayload {
+    let snap = {
+        let Ok(mut guard) = state.inner.lock() else {
+            return build_snapshot(&AgentsInner::default());
+        };
+        if let Some(raw) = agent.filter(|s| !s.trim().is_empty()) {
+            let (id, _) = normalize_agent_id(&raw);
+            guard.tasks.remove(&id);
+        } else {
+            guard.tasks.clear();
+        }
+        build_snapshot(&guard)
+    };
+    let _ = app.emit("island:agents-updated", &snap);
+    snap
+}
+
+#[tauri::command]
+pub async fn open_agent_cwd(path: String) -> Result<(), String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Empty path".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::modules::launcher::actions::open_shell_item(&trimmed)
+    })
+    .await
+    .map_err(|e| format!("Failed to open folder: {e}"))?
 }

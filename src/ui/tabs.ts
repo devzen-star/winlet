@@ -206,6 +206,7 @@ export function renderTabBody(tabId: TabId, ctx: TabsRenderContext): string {
       systemWidgets: ctx.systemWidgets,
       extraWidgets: ctx.extraWidgets,
       pillConfig: ctx.pill,
+      agentTaskLists: ctx.agentsSnap.task_lists,
     });
   }
 
