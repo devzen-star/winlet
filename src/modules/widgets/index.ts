@@ -736,7 +736,7 @@ function renderSingleWidget(widget: TabWidgetInstance, ctx: WidgetsRenderContext
     case 'quick_timers':
       return renderQuickTimersWidget(widget, ctx.timers);
     case 'todo_list':
-      return renderTodoWidget(widget, ctx.agentTaskLists);
+      return renderTodoWidget(widget);
     case 'habit_tracker':
       return renderHabitTrackerWidget(widget);
     case 'date_countdown':

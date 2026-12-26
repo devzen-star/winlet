@@ -145,6 +145,224 @@ struct IncomingTasksReq {
     items: Vec<AgentTaskItem>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum IncomingTodoItem {
+    Text(String),
+    Obj {
+        text: String,
+        #[serde(default)]
+        done: bool,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+struct IncomingTodoReq {
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    target_tab: String,
+    #[serde(default)]
+    widget_id: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    items: Vec<IncomingTodoItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IncomingWidgetReq {
+    #[serde(default)]
+    tab_id: String,
+    #[serde(default)]
+    create_tab_label: String,
+    #[serde(default)]
+    create_tab_icon: String,
+    kind: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    span: String,
+    #[serde(default)]
+    rows: u8,
+    #[serde(default)]
+    settings: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IncomingShortcutReq {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    query: String,
+}
+
+const WIDGET_GRID_COLS: usize = 2;
+const WIDGET_GRID_ROWS: usize = 4;
+const WIDGET_GRID_TOTAL_CELLS: usize = WIDGET_GRID_COLS * WIDGET_GRID_ROWS;
+
+const ALL_WIDGET_KINDS: &[&str] = &[
+    "player_full",
+    "player_mini",
+    "action_tiles",
+    "shortcuts_dock",
+    "weather_mini",
+    "volume_mixer",
+    "pc_monitor",
+    "pinned_note",
+    "quick_timers",
+    "todo_list",
+    "habit_tracker",
+    "date_countdown",
+    "eye_break",
+    "tally_counter",
+    "random_picker",
+    "top_processes",
+    "power_timer",
+    "cleanup_tool",
+    "audio_outputs",
+    "gpu_status",
+    "local_ports",
+    "currency_rates",
+    "pass_uuid_gen",
+    "ambient_noise",
+    "shell_macros",
+    "web_bookmarks",
+    "steam_hub",
+];
+
+fn default_widget_dims(kind: &str) -> Option<(usize, usize)> {
+    match kind {
+        "player_full" | "action_tiles" => Some((1, 3)),
+        "shortcuts_dock" | "player_mini" => Some((2, 1)),
+        "weather_mini"
+        | "volume_mixer"
+        | "pc_monitor"
+        | "pinned_note"
+        | "todo_list"
+        | "habit_tracker"
+        | "tally_counter"
+        | "random_picker"
+        | "top_processes"
+        | "audio_outputs"
+        | "local_ports"
+        | "currency_rates"
+        | "shell_macros"
+        | "web_bookmarks"
+        | "steam_hub" => Some((1, 2)),
+        "quick_timers"
+        | "date_countdown"
+        | "eye_break"
+        | "power_timer"
+        | "cleanup_tool"
+        | "gpu_status"
+        | "pass_uuid_gen"
+        | "ambient_noise" => Some((1, 1)),
+        _ => None,
+    }
+}
+
+fn widget_cols(w: &crate::settings::TabWidgetInstance) -> usize {
+    if w.span == "full" { 2 } else { 1 }
+}
+
+fn widget_rows(w: &crate::settings::TabWidgetInstance) -> usize {
+    let def = default_widget_dims(&w.kind).map(|(_, r)| r).unwrap_or(1);
+    let raw = if w.rows > 0 { w.rows as usize } else { def };
+    raw.clamp(1, WIDGET_GRID_ROWS)
+}
+
+/// Mirrors `src/modules/widgets/grid.ts` dense 2x4 grid simulation.
+fn simulate_widget_grid(widgets: &[crate::settings::TabWidgetInstance]) -> (bool, usize) {
+    let mut occupied = [[false; WIDGET_GRID_COLS]; WIDGET_GRID_ROWS];
+    let mut fits = true;
+    let mut used = 0usize;
+
+    for w in widgets {
+        let cols = widget_cols(w);
+        let rows = widget_rows(w);
+        used += cols * rows;
+
+        let mut placed = false;
+        'outer: for r in 0..=(WIDGET_GRID_ROWS - rows) {
+            for c in 0..=(WIDGET_GRID_COLS - cols) {
+                let mut free = true;
+                'chk: for dr in 0..rows {
+                    for dc in 0..cols {
+                        if occupied[r + dr][c + dc] {
+                            free = false;
+                            break 'chk;
+                        }
+                    }
+                }
+                if free {
+                    for dr in 0..rows {
+                        for dc in 0..cols {
+                            occupied[r + dr][c + dc] = true;
+                        }
+                    }
+                    placed = true;
+                    break 'outer;
+                }
+            }
+        }
+        if !placed {
+            fits = false;
+        }
+    }
+
+    (fits, used.min(WIDGET_GRID_TOTAL_CELLS))
+}
+
+fn can_fit_size(widgets: &[crate::settings::TabWidgetInstance], span: &str, rows: u8) -> bool {
+    let mut trial = widgets.to_vec();
+    trial.push(crate::settings::TabWidgetInstance {
+        id: "__probe__".to_string(),
+        kind: "quick_timers".to_string(),
+        span: span.to_string(),
+        rows,
+        title: String::new(),
+        settings: serde_json::json!({}),
+    });
+    simulate_widget_grid(&trial).0
+}
+
+fn build_tab_layout_json(
+    id: &str,
+    label: &str,
+    is_custom: bool,
+    widgets: &[crate::settings::TabWidgetInstance],
+) -> serde_json::Value {
+    let (fits, used_cells) = simulate_widget_grid(widgets);
+    let free_cells = WIDGET_GRID_TOTAL_CELLS.saturating_sub(used_cells);
+    let widget_list: Vec<serde_json::Value> = widgets
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "id": w.id,
+                "kind": w.kind,
+                "title": w.title,
+                "span": w.span,
+                "rows": widget_rows(w),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "id": id,
+        "label": label,
+        "is_custom": is_custom,
+        "used_cells": used_cells,
+        "free_cells": free_cells,
+        "has_space": fits && free_cells > 0,
+        "can_fit_1x1": can_fit_size(widgets, "half", 1),
+        "can_fit_1x2": can_fit_size(widgets, "half", 2),
+        "can_fit_2x1": can_fit_size(widgets, "full", 1),
+        "widgets": widget_list,
+    })
+}
+
 struct AgentsInner {
     port: u16,
     agents: HashMap<String, AgentStatusItem>,
@@ -492,8 +710,150 @@ fn handle_hook_connection(
             .map(|g| g.port)
             .unwrap_or(AGENTS_HOOK_PORT);
         let body = format!(
-            r#"{{"ok":true,"app":"win-island","port":{port},"endpoints":["/hook/status","/hook/tasks","/hook/decision"]}}"#
+            r#"{{"ok":true,"app":"win-island","port":{port},"endpoints":["/hook/status","/hook/tasks","/hook/decision","/hook/todo","/hook/layout","/hook/widgets","/hook/shortcuts"]}}"#
         );
+        write_json(&mut stream, "200 OK", &body);
+        return;
+    }
+
+    if method == "GET" && path == "/hook/layout" {
+        let cfg_state = app.state::<Mutex<crate::settings::AppConfig>>();
+        let Ok(guard) = cfg_state.lock() else {
+            write_json(
+                &mut stream,
+                "500 Internal Server Error",
+                r#"{"ok":false,"error":"config lock failed"}"#,
+            );
+            return;
+        };
+        let mut tabs = Vec::with_capacity(1 + guard.tabs.custom_tabs.len());
+        tabs.push(build_tab_layout_json(
+            "home",
+            "Home",
+            false,
+            &guard.tabs.home_widgets,
+        ));
+        for ct in &guard.tabs.custom_tabs {
+            tabs.push(build_tab_layout_json(
+                &ct.id,
+                &ct.label,
+                true,
+                &ct.widgets,
+            ));
+        }
+        let supported_kinds: Vec<serde_json::Value> = ALL_WIDGET_KINDS
+            .iter()
+            .filter_map(|k| {
+                default_widget_dims(k).map(|(c, r)| {
+                    serde_json::json!({
+                        "kind": k,
+                        "default_span": if c == 2 { "full" } else { "half" },
+                        "default_rows": r,
+                    })
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "ok": true,
+            "grid": {
+                "cols": WIDGET_GRID_COLS,
+                "rows": WIDGET_GRID_ROWS,
+                "total_cells": WIDGET_GRID_TOTAL_CELLS,
+            },
+            "rules": {
+                "safe_additive_only": true,
+                "must_check_layout_first": true,
+                "do_not_edit_config_json_directly": true,
+            },
+            "supported_kinds": supported_kinds,
+            "tabs": tabs,
+        });
+        let body = serde_json::to_string(&payload).unwrap_or_else(|_| r#"{"ok":false}"#.to_string());
+        write_json(&mut stream, "200 OK", &body);
+        return;
+    }
+
+    if method == "GET" && path == "/hook/todo" {
+        let cfg_state = app.state::<Mutex<crate::settings::AppConfig>>();
+        let Ok(guard) = cfg_state.lock() else {
+            write_json(
+                &mut stream,
+                "500 Internal Server Error",
+                r#"{"ok":false,"error":"config lock failed"}"#,
+            );
+            return;
+        };
+        let mut lists = Vec::new();
+        for w in &guard.tabs.home_widgets {
+            if w.kind == "todo_list" {
+                let items = w
+                    .settings
+                    .get("items")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([]));
+                lists.push(serde_json::json!({
+                    "tab_id": "home",
+                    "tab_label": "Home",
+                    "widget_id": w.id,
+                    "title": w.title,
+                    "items": items,
+                }));
+            }
+        }
+        for ct in &guard.tabs.custom_tabs {
+            for w in &ct.widgets {
+                if w.kind == "todo_list" {
+                    let items = w
+                        .settings
+                        .get("items")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!([]));
+                    lists.push(serde_json::json!({
+                        "tab_id": ct.id,
+                        "tab_label": ct.label,
+                        "widget_id": w.id,
+                        "title": w.title,
+                        "items": items,
+                    }));
+                }
+            }
+        }
+        let payload = serde_json::json!({
+            "ok": true,
+            "protocol": "win-island-todo/v1",
+            "lists": lists,
+        });
+        let body = serde_json::to_string(&payload).unwrap_or_else(|_| r#"{"ok":false}"#.to_string());
+        write_json(&mut stream, "200 OK", &body);
+        return;
+    }
+
+    if method == "GET" && path == "/hook/shortcuts" {
+        let cfg_state = app.state::<Mutex<crate::settings::AppConfig>>();
+        let Ok(guard) = cfg_state.lock() else {
+            write_json(
+                &mut stream,
+                "500 Internal Server Error",
+                r#"{"ok":false,"error":"config lock failed"}"#,
+            );
+            return;
+        };
+        let shortcuts: Vec<serde_json::Value> = guard
+            .shortcuts
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "id": s.id,
+                    "name": s.name,
+                    "path": s.path,
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "ok": true,
+            "shortcuts": shortcuts,
+        });
+        let body = serde_json::to_string(&payload).unwrap_or_else(|_| r#"{"ok":false}"#.to_string());
         write_json(&mut stream, "200 OK", &body);
         return;
     }
@@ -772,6 +1132,409 @@ fn handle_hook_connection(
 
             let body = serde_json::to_string(&reply).unwrap_or_else(|_| r#"{"decision":"timeout"}"#.to_string());
             write_json(&mut stream, "200 OK", &body);
+        }
+        "/hook/todo" => {
+            let Ok(req) = serde_json::from_str::<IncomingTodoReq>(&body_text) else {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    r#"{"ok":false,"error":"invalid json"}"#,
+                );
+                return;
+            };
+            let mode = if req.mode.trim().eq_ignore_ascii_case("replace") {
+                "replace"
+            } else {
+                "append"
+            };
+            let stamp = now_millis();
+            let new_items: Vec<serde_json::Value> = req
+                .items
+                .into_iter()
+                .take(60)
+                .enumerate()
+                .filter_map(|(idx, entry)| {
+                    let (text, done) = match entry {
+                        IncomingTodoItem::Text(t) => (t, false),
+                        IncomingTodoItem::Obj { text, done } => (text, done),
+                    };
+                    let clean = text.trim().to_string();
+                    if clean.is_empty() {
+                        return None;
+                    }
+                    Some(serde_json::json!({
+                        "id": format!("td-{stamp}-{idx}"),
+                        "text": clean,
+                        "done": done,
+                    }))
+                })
+                .collect();
+            let added = new_items.len();
+
+            let cfg_state = app.state::<Mutex<crate::settings::AppConfig>>();
+            let result = {
+                let Ok(mut guard) = cfg_state.lock() else {
+                    write_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        r#"{"ok":false,"error":"config lock failed"}"#,
+                    );
+                    return;
+                };
+
+                // Resolve target (is_custom_idx: None => home_widgets, Some(ci) => custom_tabs[ci].widgets)
+                let mut found: Option<(Option<usize>, usize)> = None;
+                let want_wid = req.widget_id.trim();
+                let want_tab = req.target_tab.trim();
+
+                if !want_wid.is_empty() {
+                    if let Some(wi) = guard
+                        .tabs
+                        .home_widgets
+                        .iter()
+                        .position(|w| w.id == want_wid && w.kind == "todo_list")
+                    {
+                        found = Some((None, wi));
+                    } else {
+                        for (ci, ct) in guard.tabs.custom_tabs.iter().enumerate() {
+                            if let Some(wi) = ct
+                                .widgets
+                                .iter()
+                                .position(|w| w.id == want_wid && w.kind == "todo_list")
+                            {
+                                found = Some((Some(ci), wi));
+                                break;
+                            }
+                        }
+                    }
+                } else if !want_tab.is_empty() {
+                    if want_tab.eq_ignore_ascii_case("home") {
+                        if let Some(wi) = guard
+                            .tabs
+                            .home_widgets
+                            .iter()
+                            .position(|w| w.kind == "todo_list")
+                        {
+                            found = Some((None, wi));
+                        }
+                    } else {
+                        for (ci, ct) in guard.tabs.custom_tabs.iter().enumerate() {
+                            if ct.id == want_tab || ct.label.eq_ignore_ascii_case(want_tab) {
+                                if let Some(wi) =
+                                    ct.widgets.iter().position(|w| w.kind == "todo_list")
+                                {
+                                    found = Some((Some(ci), wi));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    for (ci, ct) in guard.tabs.custom_tabs.iter().enumerate() {
+                        if let Some(wi) = ct.widgets.iter().position(|w| w.kind == "todo_list") {
+                            found = Some((Some(ci), wi));
+                            break;
+                        }
+                    }
+                    if found.is_none() {
+                        if let Some(wi) = guard
+                            .tabs
+                            .home_widgets
+                            .iter()
+                            .position(|w| w.kind == "todo_list")
+                        {
+                            found = Some((None, wi));
+                        }
+                    }
+                }
+
+                let Some((tab_ref, wi)) = found else {
+                    write_json(
+                        &mut stream,
+                        "404 Not Found",
+                        r#"{"ok":false,"error":"no matching todo_list widget found; check GET /hook/layout or add one via POST /hook/widgets"}"#,
+                    );
+                    return;
+                };
+
+                let (tab_id, widget) = match tab_ref {
+                    None => ("home".to_string(), &mut guard.tabs.home_widgets[wi]),
+                    Some(ci) => (
+                        guard.tabs.custom_tabs[ci].id.clone(),
+                        &mut guard.tabs.custom_tabs[ci].widgets[wi],
+                    ),
+                };
+
+                if !widget.settings.is_object() {
+                    widget.settings = serde_json::json!({});
+                }
+                let mut merged = if mode == "replace" {
+                    Vec::new()
+                } else {
+                    widget
+                        .settings
+                        .get("items")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                merged.extend(new_items);
+                let total = merged.len();
+                if let Some(obj) = widget.settings.as_object_mut() {
+                    obj.insert("items".to_string(), serde_json::Value::Array(merged));
+                }
+                if let Some(t) = req.title.filter(|s| !s.trim().is_empty()) {
+                    widget.title = t.trim().to_string();
+                }
+                let widget_id = widget.id.clone();
+
+                if let Err(err) = crate::settings::save_config(&guard) {
+                    write_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &serde_json::json!({"ok": false, "error": err}).to_string(),
+                    );
+                    return;
+                }
+                let snapshot = guard.clone();
+                (snapshot, tab_id, widget_id, total)
+            };
+
+            let (snapshot, tab_id, widget_id, total) = result;
+            let _ = app.emit("island:config-updated", &snapshot);
+            let resp = serde_json::json!({
+                "ok": true,
+                "protocol": "win-island-todo/v1",
+                "tab_id": tab_id,
+                "widget_id": widget_id,
+                "mode": mode,
+                "added": added,
+                "total": total,
+            });
+            write_json(&mut stream, "200 OK", &resp.to_string());
+        }
+        "/hook/widgets" => {
+            let Ok(req) = serde_json::from_str::<IncomingWidgetReq>(&body_text) else {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    r#"{"ok":false,"error":"invalid json"}"#,
+                );
+                return;
+            };
+            let kind = req.kind.trim().to_string();
+            let Some((def_cols, def_rows)) = default_widget_dims(&kind) else {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    r#"{"ok":false,"error":"unsupported widget kind; check GET /hook/layout supported_kinds"}"#,
+                );
+                return;
+            };
+            let span = match req.span.trim() {
+                "full" => "full".to_string(),
+                "half" => "half".to_string(),
+                _ => {
+                    if def_cols == 2 {
+                        "full".to_string()
+                    } else {
+                        "half".to_string()
+                    }
+                }
+            };
+            let rows = if req.rows > 0 {
+                req.rows.clamp(1, WIDGET_GRID_ROWS as u8)
+            } else {
+                def_rows as u8
+            };
+            let settings = match req.settings {
+                Some(v) if v.is_object() => v,
+                _ => serde_json::json!({}),
+            };
+            let candidate = crate::settings::TabWidgetInstance {
+                id: format!("wg-ai-{}", now_millis()),
+                kind: kind.clone(),
+                span,
+                rows,
+                title: req.title.trim().to_string(),
+                settings,
+            };
+
+            let cfg_state = app.state::<Mutex<crate::settings::AppConfig>>();
+            let result = {
+                let Ok(mut guard) = cfg_state.lock() else {
+                    write_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        r#"{"ok":false,"error":"config lock failed"}"#,
+                    );
+                    return;
+                };
+
+                let want_tab = req.tab_id.trim();
+                let want_create = req.create_tab_label.trim();
+                let target_tab_ref: Option<Option<usize>> = if !want_tab.is_empty() {
+                    if want_tab.eq_ignore_ascii_case("home") {
+                        Some(None)
+                    } else {
+                        guard
+                            .tabs
+                            .custom_tabs
+                            .iter()
+                            .position(|ct| {
+                                ct.id == want_tab || ct.label.eq_ignore_ascii_case(want_tab)
+                            })
+                            .map(Some)
+                    }
+                } else if !want_create.is_empty() {
+                    guard
+                        .tabs
+                        .custom_tabs
+                        .iter()
+                        .position(|ct| ct.label.eq_ignore_ascii_case(want_create))
+                        .map(Some)
+                } else {
+                    Some(None)
+                };
+
+                let tab_ref = match target_tab_ref {
+                    Some(r) => r,
+                    None if !want_create.is_empty() => {
+                        let new_id = format!("tab-ai-{}", now_millis());
+                        let icon = if req.create_tab_icon.trim().is_empty() {
+                            "sparkles".to_string()
+                        } else {
+                            req.create_tab_icon.trim().to_string()
+                        };
+                        guard.tabs.custom_tabs.push(crate::settings::CustomTabConfig {
+                            id: new_id.clone(),
+                            label: want_create.to_string(),
+                            icon,
+                            widgets: Vec::new(),
+                        });
+                        if !guard.tabs.order.iter().any(|x| x == &new_id) {
+                            guard.tabs.order.push(new_id);
+                        }
+                        Some(guard.tabs.custom_tabs.len() - 1)
+                    }
+                    None => {
+                        write_json(
+                            &mut stream,
+                            "404 Not Found",
+                            r#"{"ok":false,"error":"target tab not found; check GET /hook/layout or pass create_tab_label"}"#,
+                        );
+                        return;
+                    }
+                };
+
+                let (tab_id, widgets) = match tab_ref {
+                    None => ("home".to_string(), &mut guard.tabs.home_widgets),
+                    Some(ci) => (
+                        guard.tabs.custom_tabs[ci].id.clone(),
+                        &mut guard.tabs.custom_tabs[ci].widgets,
+                    ),
+                };
+
+                let mut trial = widgets.clone();
+                trial.push(candidate.clone());
+                let (fits, used_cells) = simulate_widget_grid(&trial);
+                if !fits {
+                    write_json(
+                        &mut stream,
+                        "409 Conflict",
+                        r#"{"ok":false,"error":"grid is full on target tab; check GET /hook/layout or pass create_tab_label"}"#,
+                    );
+                    return;
+                }
+
+                let widget_id = candidate.id.clone();
+                widgets.push(candidate);
+
+                if let Err(err) = crate::settings::save_config(&guard) {
+                    write_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &serde_json::json!({"ok": false, "error": err}).to_string(),
+                    );
+                    return;
+                }
+                let snapshot = guard.clone();
+                let free_cells = WIDGET_GRID_TOTAL_CELLS.saturating_sub(used_cells);
+                (snapshot, tab_id, widget_id, used_cells, free_cells)
+            };
+
+            let (snapshot, tab_id, widget_id, used_cells, free_cells) = result;
+            let _ = app.emit("island:config-updated", &snapshot);
+            let resp = serde_json::json!({
+                "ok": true,
+                "tab_id": tab_id,
+                "widget_id": widget_id,
+                "kind": kind,
+                "used_cells": used_cells,
+                "free_cells": free_cells,
+            });
+            write_json(&mut stream, "200 OK", &resp.to_string());
+        }
+        "/hook/shortcuts" => {
+            let Ok(req) = serde_json::from_str::<IncomingShortcutReq>(&body_text) else {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    r#"{"ok":false,"error":"invalid json"}"#,
+                );
+                return;
+            };
+            let mut resolved_path = req.path.trim().trim_matches('"').to_string();
+            let mut resolved_name = req.name.trim().to_string();
+
+            if resolved_path.is_empty() {
+                let q = req.query.trim();
+                if q.is_empty() {
+                    write_json(
+                        &mut stream,
+                        "400 Bad Request",
+                        r#"{"ok":false,"error":"provide either path or query"}"#,
+                    );
+                    return;
+                }
+                let hits = crate::modules::command::search::search_apps_and_files(app, q);
+                let picked = hits
+                    .iter()
+                    .find(|h| h.kind == "app")
+                    .or_else(|| hits.first());
+                let Some(hit) = picked else {
+                    write_json(
+                        &mut stream,
+                        "404 Not Found",
+                        r#"{"ok":false,"error":"no matching Windows app found for query"}"#,
+                    );
+                    return;
+                };
+                resolved_path = hit.path.clone();
+                if resolved_name.is_empty() {
+                    resolved_name = hit.name.clone();
+                }
+            }
+
+            match crate::modules::launcher::add_shortcut_from_hook(app, resolved_name, resolved_path)
+            {
+                Ok((added, sc)) => {
+                    let resp = serde_json::json!({
+                        "ok": true,
+                        "added": added,
+                        "shortcut": {
+                            "id": sc.id,
+                            "name": sc.name,
+                            "path": sc.path,
+                        },
+                    });
+                    write_json(&mut stream, "200 OK", &resp.to_string());
+                }
+                Err(err) => {
+                    let resp = serde_json::json!({ "ok": false, "error": err });
+                    write_json(&mut stream, "400 Bad Request", &resp.to_string());
+                }
+            }
         }
         _ => {
             write_json(&mut stream, "404 Not Found", r#"{"ok":false}"#);

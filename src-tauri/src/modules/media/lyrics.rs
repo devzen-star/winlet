@@ -429,7 +429,49 @@ fn has_cjk_ideographs(text: &str) -> bool {
     })
 }
 
-/// Транслитерирует массив строк текста в латиницу с локальным кэшем
+fn has_kana(text: &str) -> bool {
+    text.chars().any(|c| (0x3040..=0x30FF).contains(&(c as u32)))
+}
+
+fn has_hanzi(text: &str) -> bool {
+    text.chars().any(|c| (0x4E00..=0x9FFF).contains(&(c as u32)))
+}
+
+fn collapse_spaces(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn romanize_chinese_line(line: &str) -> String {
+    use pinyin::ToPinyin;
+    let mut out = String::with_capacity(line.len() * 2);
+    let mut prev_was_pinyin = false;
+    for ch in line.chars() {
+        if let Some(py) = ch.to_pinyin() {
+            if !out.is_empty()
+                && !out.ends_with(' ')
+                && (prev_was_pinyin
+                    || out
+                        .chars()
+                        .last()
+                        .map(|c| c.is_ascii_alphanumeric())
+                        .unwrap_or(false))
+            {
+                out.push(' ');
+            }
+            out.push_str(py.plain());
+            prev_was_pinyin = true;
+        } else {
+            if prev_was_pinyin && ch.is_ascii_alphanumeric() {
+                out.push(' ');
+            }
+            out.push(ch);
+            prev_was_pinyin = false;
+        }
+    }
+    local_romanize_line(&out)
+}
+
+/// Транслитерирует массив строк текста в латиницу полностью офлайн (kakasi + pinyin + Hangul/Cyrillic)
 #[tauri::command]
 pub async fn romanize_lyrics(
     track_key: String,
@@ -439,42 +481,38 @@ pub async fn romanize_lyrics(
         return Ok(Vec::new());
     }
 
-    // Если все строки уже на латинице — возвращаем мгновенно без кэша и сети
+    // Если все строки уже на латинице — возвращаем мгновенно без кэша
     if !lines.iter().any(|l| has_non_latin_script(l)) {
         return Ok(lines);
     }
 
     let mut disk_cache = load_latin_cache();
     if let Some(cached) = disk_cache.get(&track_key) {
-        if cached.len() == lines.len() {
+        let has_leftover_cjk = cached.iter().any(|l| has_cjk_ideographs(l));
+        if cached.len() == lines.len() && !has_leftover_cjk {
             return Ok(cached.clone());
         }
     }
 
-    let needs_online = lines.iter().any(|l| has_cjk_ideographs(l));
+    let is_japanese = lines.iter().any(|l| has_kana(l));
+    let is_chinese = !is_japanese && lines.iter().any(|l| has_hanzi(l));
 
-    let mut result = if needs_online {
-        if let Ok(remote) = romanize_lines_via_gtx(&lines).await {
-            if remote.len() == lines.len() {
-                remote
-            } else {
-                lines.iter().map(|l| local_romanize_line(l)).collect()
+    let result: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            if line.trim().is_empty() || !has_non_latin_script(line) {
+                return line.clone();
             }
-        } else {
-            lines.iter().map(|l| local_romanize_line(l)).collect()
-        }
-    } else {
-        lines.iter().map(|l| local_romanize_line(l)).collect()
-    };
-
-    // Если остались необработанные символы кириллицы/кана/хангыля, доводим локальным fallback
-    for (idx, line) in result.iter_mut().enumerate() {
-        if line.trim().is_empty() && !lines[idx].trim().is_empty() {
-            *line = local_romanize_line(&lines[idx]);
-        } else if has_non_latin_script(line) && !has_cjk_ideographs(line) {
-            *line = local_romanize_line(line);
-        }
-    }
+            let converted = if is_japanese && (has_kana(line) || has_hanzi(line)) {
+                local_romanize_line(&kakasi::convert(line).romaji)
+            } else if is_chinese && has_hanzi(line) {
+                romanize_chinese_line(line)
+            } else {
+                local_romanize_line(line)
+            };
+            collapse_spaces(&converted)
+        })
+        .collect();
 
     if disk_cache.len() > 150 {
         disk_cache.clear();
@@ -483,79 +521,6 @@ pub async fn romanize_lyrics(
     save_latin_cache(&disk_cache);
 
     Ok(result)
-}
-
-async fn romanize_lines_via_gtx(lines: &[String]) -> Result<Vec<String>, ()> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
-        .user_agent("Mozilla/5.0")
-        .build()
-        .map_err(|_| ())?;
-
-    let mut out = vec![String::new(); lines.len()];
-    // Чанками по 18 строк, чтобы не упереться в лимит длины URL
-    let chunk_size = 18usize;
-    let mut start = 0usize;
-
-    while start < lines.len() {
-        let end = (start + chunk_size).min(lines.len());
-        let slice = &lines[start..end];
-        let joined = slice.join("\n");
-
-        let resp = client
-            .get("https://translate.googleapis.com/translate_a/single")
-            .query(&[
-                ("client", "gtx"),
-                ("sl", "auto"),
-                ("tl", "en"),
-                ("dt", "rm"),
-                ("q", joined.as_str()),
-            ])
-            .send()
-            .await
-            .map_err(|_| ())?;
-
-        if !resp.status().is_success() {
-            return Err(());
-        }
-
-        let json: serde_json::Value = resp.json().await.map_err(|_| ())?;
-        let mut rom_text = String::new();
-        if let Some(segments) = json.get(0).and_then(|v| v.as_array()) {
-            for seg in segments {
-                if let Some(arr) = seg.as_array() {
-                    // Для dt=rm романизация исходного текста лежит в arr[3]
-                    if let Some(rm) = arr.get(3).and_then(|v| v.as_str()) {
-                        if !rm.is_empty() {
-                            rom_text.push_str(rm);
-                        }
-                    } else if let Some(orig) = arr.get(1).and_then(|v| v.as_str()) {
-                        rom_text.push_str(orig);
-                    }
-                }
-            }
-        }
-
-        let split: Vec<&str> = rom_text.split('\n').collect();
-        if split.len() == slice.len() {
-            for (offset, part) in split.iter().enumerate() {
-                let cleaned = part.trim();
-                out[start + offset] = if cleaned.is_empty() {
-                    local_romanize_line(&slice[offset])
-                } else {
-                    cleaned.to_string()
-                };
-            }
-        } else {
-            for (offset, orig) in slice.iter().enumerate() {
-                out[start + offset] = local_romanize_line(orig);
-            }
-        }
-
-        start = end;
-    }
-
-    Ok(out)
 }
 
 /// Локальный мгновенный fallback-романизатор (Hiragana/Katakana, Hangul, Cyrillic)

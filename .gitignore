@@ -5,6 +5,7 @@ dist/
 # Сборка Rust и Tauri
 target/
 src-tauri/target/
+dist-release/
 
 # IDE и редакторы
 .vs/

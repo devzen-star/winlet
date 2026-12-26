@@ -43,6 +43,7 @@ import {
   getMacrosFromWidget,
   getTalliesFromWidget,
   getTodosFromWidget,
+  parseTodoJsonProtocol,
   patchSingleWidgetCard,
   type AmbientTrackId,
 } from '../modules/widgets';
@@ -197,6 +198,84 @@ export function handleWidgetTabClick(
         const items = getTodosFromWidget(w).filter((it) => !it.done);
         w.settings = { ...(w.settings || {}), items };
       });
+      return true;
+    }
+
+    const todoJsonToggle = target.closest<HTMLButtonElement>('[data-wg-todo-json]');
+    if (todoJsonToggle && todoJsonToggle.dataset.wgTodoJson) {
+      const wid = todoJsonToggle.dataset.wgTodoJson;
+      const box = tabContent.querySelector<HTMLElement>(
+        `[data-wg-todo-json-box="${CSS.escape(wid)}"]`,
+      );
+      if (box) {
+        const willShow = box.hasAttribute('hidden');
+        if (willShow) {
+          box.removeAttribute('hidden');
+          const err = tabContent.querySelector<HTMLElement>(
+            `[data-wg-todo-json-err="${CSS.escape(wid)}"]`,
+          );
+          if (err) err.textContent = '';
+          const area = tabContent.querySelector<HTMLTextAreaElement>(
+            `[data-wg-todo-json-input="${CSS.escape(wid)}"]`,
+          );
+          area?.focus();
+        } else {
+          box.setAttribute('hidden', '');
+        }
+      }
+      return true;
+    }
+
+    const todoJsonCancel = target.closest<HTMLButtonElement>('[data-wg-todo-json-cancel]');
+    if (todoJsonCancel && todoJsonCancel.dataset.wgTodoJsonCancel) {
+      const wid = todoJsonCancel.dataset.wgTodoJsonCancel;
+      tabContent
+        .querySelector<HTMLElement>(`[data-wg-todo-json-box="${CSS.escape(wid)}"]`)
+        ?.setAttribute('hidden', '');
+      return true;
+    }
+
+    const todoJsonApply = target.closest<HTMLButtonElement>('[data-wg-todo-json-apply]');
+    if (todoJsonApply && todoJsonApply.dataset.wgTodoJsonApply) {
+      const wid = todoJsonApply.dataset.wgTodoJsonApply;
+      const area = tabContent.querySelector<HTMLTextAreaElement>(
+        `[data-wg-todo-json-input="${CSS.escape(wid)}"]`,
+      );
+      const modeSel = tabContent.querySelector<HTMLSelectElement>(
+        `[data-wg-todo-json-mode="${CSS.escape(wid)}"]`,
+      );
+      const errEl = tabContent.querySelector<HTMLElement>(
+        `[data-wg-todo-json-err="${CSS.escape(wid)}"]`,
+      );
+      const raw = (area?.value || '').trim();
+      if (!raw) {
+        if (errEl) errEl.textContent = tr('Вставьте JSON', 'Paste JSON first');
+        return true;
+      }
+      try {
+        const parsed = parseTodoJsonProtocol(raw);
+        const uiMode = modeSel?.value === 'replace' ? 'replace' : 'append';
+        const effectiveMode = parsed.mode === 'replace' || uiMode === 'replace' ? 'replace' : 'append';
+        const nowStamp = Date.now().toString(36);
+        const nextItems = parsed.items.map((it, idx) => ({
+          id: `td-${nowStamp}-${idx}`,
+          text: it.text,
+          done: it.done,
+        }));
+        mutateWidgetData(wid, (w) => {
+          const base = effectiveMode === 'replace' ? [] : getTodosFromWidget(w);
+          w.settings = { ...(w.settings || {}), items: [...base, ...nextItems] };
+          if (parsed.title) {
+            w.title = parsed.title;
+          }
+        });
+        tabContent
+          .querySelector<HTMLElement>(`[data-wg-todo-json-box="${CSS.escape(wid)}"]`)
+          ?.setAttribute('hidden', '');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : tr('Ошибка JSON', 'Invalid JSON');
+        if (errEl) errEl.textContent = msg;
+      }
       return true;
     }
 

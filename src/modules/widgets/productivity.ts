@@ -1,7 +1,6 @@
 import { tr } from '../../core/i18n';
-import type { AgentTaskList, TabWidgetInstance } from '../../core/types';
+import type { TabWidgetInstance } from '../../core/types';
 import { icons } from '../../ui/icons';
-import { renderAgentTaskListsHtml } from '../agents';
 import { formatRecDuration } from '../stats';
 
 export interface TodoItem {
@@ -123,16 +122,56 @@ export function getDefaultCountdownTarget(): { label: string; date: string } {
   };
 }
 
-// 16. Мини-список дел (To-Do) + live чеклисты ИИ-агентов (POST /hook/tasks)
-export function renderTodoWidget(
-  widget: TabWidgetInstance,
-  aiTaskLists?: AgentTaskList[],
-): string {
+export interface TodoJsonImportResult {
+  mode: 'append' | 'replace';
+  title?: string;
+  items: Array<{ text: string; done: boolean }>;
+}
+
+/** Parses `win-island-todo/v1` JSON protocol or a bare JSON array into normalized To-Do items. */
+export function parseTodoJsonProtocol(raw: string): TodoJsonImportResult {
+  const parsed: unknown = JSON.parse(raw);
+  let mode: 'append' | 'replace' = 'append';
+  let title: string | undefined;
+  let rawItems: unknown[];
+
+  if (Array.isArray(parsed)) {
+    rawItems = parsed;
+  } else if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    if (obj.mode === 'replace') mode = 'replace';
+    if (typeof obj.title === 'string' && obj.title.trim()) {
+      title = obj.title.trim();
+    }
+    if (!Array.isArray(obj.items)) {
+      throw new Error(tr('Поле "items" должно быть массивом', '"items" field must be an array'));
+    }
+    rawItems = obj.items;
+  } else {
+    throw new Error(tr('Неверный формат JSON', 'Invalid JSON structure'));
+  }
+
+  const items: Array<{ text: string; done: boolean }> = [];
+  for (const entry of rawItems.slice(0, 60)) {
+    if (typeof entry === 'string') {
+      const text = entry.trim();
+      if (text) items.push({ text, done: false });
+    } else if (entry && typeof entry === 'object') {
+      const rec = entry as Record<string, unknown>;
+      const text = typeof rec.text === 'string' ? rec.text.trim() : '';
+      if (text) items.push({ text, done: Boolean(rec.done) });
+    }
+  }
+
+  return { mode, title, items };
+}
+
+// 16. Мини-список дел (To-Do) — только личные задачи + импорт JSON (win-island-todo/v1)
+export function renderTodoWidget(widget: TabWidgetInstance): string {
   const heading = (widget.title || '').trim() || tr('Список дел', 'To-Do List');
   const items = getTodosFromWidget(widget);
   const doneCount = items.filter((i) => i.done).length;
   const sorted = [...items].sort((a, b) => Number(a.done) - Number(b.done));
-  const aiHtml = renderAgentTaskListsHtml(aiTaskLists, true);
 
   const listHtml =
     sorted.length > 0
@@ -165,6 +204,7 @@ export function renderTodoWidget(
         <span class="wg-head-title">${icons.checkSquare(13)} ${escapeHtml(heading)}</span>
         <div class="wg-head-actions">
           <span class="wg-head-val">${doneCount}/${items.length}</span>
+          <button type="button" class="wg-link-btn" data-wg-todo-json="${escapeHtml(widget.id)}" title="${tr('Импорт JSON (win-island-todo/v1)', 'Import JSON (win-island-todo/v1)')}">JSON</button>
           ${
             doneCount > 0
               ? `<button type="button" class="wg-link-btn" data-wg-todo-clear="${escapeHtml(widget.id)}" title="${tr('Удалить выполненные', 'Clear completed')}">${tr('Очистить', 'Clear')}</button>`
@@ -172,7 +212,24 @@ export function renderTodoWidget(
           }
         </div>
       </div>
-      <div class="wg-todo-list">${aiHtml}${listHtml}</div>
+      <div class="wg-todo-json-box" data-wg-todo-json-box="${escapeHtml(widget.id)}" hidden>
+        <textarea
+          class="wg-todo-json-area widget-focus-input"
+          data-wg-todo-json-input="${escapeHtml(widget.id)}"
+          placeholder='{"protocol":"win-island-todo/v1","mode":"append","items":[{"text":"Task","done":false}]}'
+          spellcheck="false"
+        ></textarea>
+        <div class="wg-todo-json-bar">
+          <select class="wg-todo-json-mode" data-wg-todo-json-mode="${escapeHtml(widget.id)}">
+            <option value="append">append</option>
+            <option value="replace">replace</option>
+          </select>
+          <button type="button" class="wg-btn-sm" data-wg-todo-json-apply="${escapeHtml(widget.id)}">${tr('Применить', 'Apply')}</button>
+          <button type="button" class="wg-link-btn" data-wg-todo-json-cancel="${escapeHtml(widget.id)}">${tr('Отмена', 'Cancel')}</button>
+        </div>
+        <span class="wg-todo-json-err" data-wg-todo-json-err="${escapeHtml(widget.id)}"></span>
+      </div>
+      <div class="wg-todo-list">${listHtml}</div>
       <div class="wg-inline-add">
         <input
           type="text"
