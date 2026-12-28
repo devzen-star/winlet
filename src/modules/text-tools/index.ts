@@ -27,6 +27,7 @@ export interface LangOption {
 export function getSourceLangs(): LangOption[] {
   return [
     { code: 'auto', short: tr('Авто', 'Auto'), label: tr('Автоопределение', 'Auto-detect') },
+    { code: 'id', short: 'ID', label: 'Bahasa Indonesia' },
     { code: 'ru', short: 'RU', label: tr('Русский', 'Russian') },
     { code: 'en', short: 'EN', label: 'English' },
     { code: 'de', short: 'DE', label: 'Deutsch' },
@@ -44,9 +45,11 @@ export function getSourceLangs(): LangOption[] {
 
 export function getTargetLangs(): LangOption[] {
   return [
-    { code: 'auto', short: 'RU↔EN', label: tr('Авто (RU ↔ EN)', 'Auto (RU ↔ EN)') },
-    { code: 'ru', short: 'RU', label: tr('Русский', 'Russian') },
+    { code: 'auto-id', short: 'ID↔EN', label: tr('Авто (ID ↔ EN)', 'Auto (ID ↔ EN)') },
+    { code: 'id', short: 'ID', label: 'Bahasa Indonesia' },
     { code: 'en', short: 'EN', label: 'English' },
+    { code: 'ru', short: 'RU', label: tr('Русский', 'Russian') },
+    { code: 'auto', short: 'RU↔EN', label: tr('Авто (RU ↔ EN)', 'Auto (RU ↔ EN)') },
     { code: 'de', short: 'DE', label: 'Deutsch' },
     { code: 'fr', short: 'FR', label: 'Français' },
     { code: 'es', short: 'ES', label: 'Español' },
@@ -144,7 +147,7 @@ export function renderTextToolsTab(ui: TextToolsUiState): string {
   const targetLangs = getTargetLangs();
   const srcLabel = getLangShortLabel(ui.sourceLang, sourceLangs);
   const tgtLabel = getLangShortLabel(ui.targetLang, targetLangs);
-  const canSwap = ui.sourceLang !== 'auto' && ui.targetLang !== 'auto';
+  const canSwap = ui.sourceLang !== 'auto' && ui.targetLang !== 'auto' && ui.targetLang !== 'auto-id';
 
   const statusHtml = ui.status
     ? `<div id="text-tools-status" class="text-status-banner is-${ui.status.kind}">${escapeHtml(ui.status.message)}</div>`

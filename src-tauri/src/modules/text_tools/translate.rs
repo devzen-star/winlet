@@ -168,19 +168,33 @@ impl TranslationServiceState {
         let source_norm = normalize_lang(&raw_source);
         let target_norm = normalize_lang(&raw_target);
 
-        // Умное направление по умолчанию RU↔EN: кириллицу переводим на английский, остальное на русский
-        let (effective_source, effective_target, auto_pair) = if target_norm == "auto" {
-            if source_norm == "ru" {
-                ("ru".to_string(), "en".to_string(), true)
+        // Умное направление по умолчанию ID↔EN или RU↔EN
+        let (effective_source, effective_target, auto_pair): (
+            String,
+            String,
+            Option<(&'static str, &'static str)>,
+        ) = if target_norm == "auto-id" {
+            if source_norm == "id" {
+                ("id".to_string(), "en".to_string(), Some(("id", "en")))
             } else if source_norm != "auto" {
-                (source_norm.clone(), "ru".to_string(), true)
-            } else if is_predominantly_cyrillic(trimmed) {
-                ("auto".to_string(), "en".to_string(), true)
+                (source_norm.clone(), "id".to_string(), Some(("id", "en")))
+            } else if is_likely_indonesian(trimmed) {
+                ("auto".to_string(), "en".to_string(), Some(("id", "en")))
             } else {
-                ("auto".to_string(), "ru".to_string(), true)
+                ("auto".to_string(), "id".to_string(), Some(("id", "en")))
+            }
+        } else if target_norm == "auto" {
+            if source_norm == "ru" {
+                ("ru".to_string(), "en".to_string(), Some(("ru", "en")))
+            } else if source_norm != "auto" {
+                (source_norm.clone(), "ru".to_string(), Some(("ru", "en")))
+            } else if is_predominantly_cyrillic(trimmed) {
+                ("auto".to_string(), "en".to_string(), Some(("ru", "en")))
+            } else {
+                ("auto".to_string(), "ru".to_string(), Some(("ru", "en")))
             }
         } else {
-            (source_norm.clone(), target_norm.clone(), false)
+            (source_norm.clone(), target_norm.clone(), None)
         };
 
         let cache_key = format!(
@@ -201,20 +215,21 @@ impl TranslationServiceState {
 
         let mut response = self.run_providers(&req).await?;
 
-        // Если в режиме RU↔EN определённый язык совпал с целевым — автоматически переворачиваем пару
-        if auto_pair
-            && !response.detected_source.is_empty()
-            && same_lang(&response.detected_source, &req.target_lang)
-        {
-            let flipped_target = if same_lang(&response.detected_source, "ru") {
-                "en"
-            } else {
-                "ru"
-            };
-            req.source_lang = response.detected_source.clone();
-            req.target_lang = flipped_target.to_string();
-            if let Ok(flipped) = self.run_providers(&req).await {
-                response = flipped;
+        // Если в режиме auto_pair (ID↔EN или RU↔EN) определённый язык совпал с целевым — автоматически переворачиваем пару
+        if let Some((lang_a, lang_b)) = auto_pair {
+            if !response.detected_source.is_empty()
+                && same_lang(&response.detected_source, &req.target_lang)
+            {
+                let flipped_target = if same_lang(&response.detected_source, lang_a) {
+                    lang_b
+                } else {
+                    lang_a
+                };
+                req.source_lang = response.detected_source.clone();
+                req.target_lang = flipped_target.to_string();
+                if let Ok(flipped) = self.run_providers(&req).await {
+                    response = flipped;
+                }
             }
         }
 
@@ -487,9 +502,39 @@ fn is_predominantly_cyrillic(text: &str) -> bool {
     cyr > 0 && cyr >= other_alpha
 }
 
+fn is_likely_indonesian(text: &str) -> bool {
+    const ID_WORDS: &[&str] = &[
+        "yang", "dan", "tidak", "saya", "kamu", "untuk", "dengan", "dari", "ini", "itu", "bisa",
+        "ada", "sudah", "kalau", "akan", "juga", "pada", "adalah", "atau", "tapi", "karena",
+        "bukan", "lagi", "mau", "apa", "bagaimana",
+    ];
+    let mut total_words = 0usize;
+    let mut id_hits = 0usize;
+    for raw in text.split(|c: char| !c.is_alphabetic()) {
+        if raw.is_empty() {
+            continue;
+        }
+        total_words += 1;
+        let lower = raw.to_lowercase();
+        if ID_WORDS.contains(&lower.as_str()) {
+            id_hits += 1;
+        }
+    }
+    if total_words == 0 {
+        return false;
+    }
+    if total_words <= 4 {
+        id_hits >= 1
+    } else {
+        id_hits >= 2
+    }
+}
+
 fn guess_script_lang(text: &str) -> &'static str {
     if is_predominantly_cyrillic(text) {
         "ru"
+    } else if is_likely_indonesian(text) {
+        "id"
     } else {
         "en"
     }

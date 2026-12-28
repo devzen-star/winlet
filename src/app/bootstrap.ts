@@ -361,7 +361,7 @@ export async function bootstrapIsland(): Promise<void> {
     undoStack: [],
     lastProgrammaticText: null,
     sourceLang: 'auto',
-    targetLang: 'auto',
+    targetLang: 'auto-id',
     openLangMenu: null,
     translating: false,
     status: null,

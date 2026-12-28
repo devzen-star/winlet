@@ -11,6 +11,7 @@ Win Island menyediakan loopback HTTP hook server lokal di **`http://127.0.0.1:17
 ### BOLEH (Aman & Direkomendasikan)
 - Memeriksa **`GET /hook/layout`** terlebih dahulu sebelum menambah widget atau memilih target tab.
 - Mengirim status kerja dan checklist progress ke tab robot (**`Agents`**) lewat **`POST /hook/status`** dan **`POST /hook/tasks`** (AI Tasks terpisah dari To-Do List pribadi pengguna).
+- **Wajib mencantumkan asal percakapan/sesi:** awali `title` di `/hook/tasks` dan `detail` di `/hook/status` dengan `[Chat: <nama/topik conversation>]` (contoh: `"[Chat: Horizon AI] Upgrade Win Island"`), serta isi `cwd` bila ada, supaya saat satu agen menjalankan banyak tugas, pengguna langsung tahu checklist itu berasal dari conversation mana.
 - Membaca **`GET /hook/todo`** dan menambah item To-Do pribadi lewat **`POST /hook/todo`** dengan **`mode: "append"`** (default).
 - Menambahkan widget baru lewat **`POST /hook/widgets`** hanya pada slot kosong yang tersedia (`can_fit_1x1`, `can_fit_1x2`, `can_fit_2x1`) atau dengan membuat tab kustom baru (`create_tab_label`).
 - Melihat shortcut lewat **`GET /hook/shortcuts`** dan menambahkan shortcut aplikasi lewat **`POST /hook/shortcuts`** (via `query` pencarian Windows atau `path` langsung).
@@ -50,7 +51,7 @@ Tampil **hanya di tab robot (`Agents`)** agar tidak bercampur dengan To-Do List 
 ```json
 {
   "agent": "antigravity",
-  "title": "Upgrade Win Island",
+  "title": "[Chat: Horizon AI] Upgrade Win Island",
   "cwd": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\winlet-custom",
   "items": [
     { "text": "Audit layout & hooks", "status": "done" },
@@ -60,7 +61,8 @@ Tampil **hanya di tab robot (`Agents`)** agar tidak bercampur dengan To-Do List 
 }
 ```
 
-Status item yang didukung: `pending`, `in_progress`, `done`, `failed`, `skipped`.
+- Status item yang didukung: `pending`, `in_progress`, `done`, `failed`, `skipped`.
+- Jika satu agen (mis. `antigravity`) menjalankan beberapa conversation sekaligus, prefix `[Chat: <nama conversation>]` wajib disertakan di `title` (dan `detail` pada `/hook/status`) agar asal checklist selalu jelas. (Jika ingin menampilkan lebih dari satu kartu terpisah di tab `Agents`, gunakan ID agen yang mencerminkan sesi, misalnya `"antigravity-horizon"` atau tetap `"antigravity"` dengan prefix `[Chat: ...]`).
 
 ---
 
@@ -161,6 +163,23 @@ Jika path sudah ada di dock bawah, server mengembalikan `200 OK` dengan `"added"
 
 ### PowerShell 5.1 (UTF-8 aman)
 ```powershell
+# Contoh 1: Update status & checklist (wajib prefix [Chat: <topik>])
+$taskBody = @{
+  agent = "antigravity"
+  title = "[Chat: Horizon AI] Upgrade Win Island"
+  cwd   = (Get-Location).Path
+  items = @(
+    @{ text = "Edit kode"; status = "done" },
+    @{ text = "Build & verifikasi"; status = "in_progress" }
+  )
+} | ConvertTo-Json -Depth 4
+$taskBytes = [System.Text.Encoding]::UTF8.GetBytes($taskBody)
+try {
+  Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:17825/hook/tasks" `
+    -ContentType "application/json; charset=utf-8" -Body $taskBytes -TimeoutSec 2 | Out-Null
+} catch {}
+
+# Contoh 2: Tambah item To-Do pribadi (selalu default append)
 $body = @{
   protocol   = "win-island-todo/v1"
   mode       = "append"
